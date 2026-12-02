@@ -61,6 +61,31 @@ func ParseEvents(r io.Reader) ([]Event, error) {
 		}
 		components = append(components, cal.Children...)
 	}
+	fixedZones := make(map[string]*time.Location)
+	for _, comp := range components {
+		if comp == nil || comp.Name != ical.CompTimezone {
+			continue
+		}
+		tzid, _ := comp.Props.Text(ical.PropTimezoneID)
+		var offset string
+		for _, rule := range comp.Children {
+			if rule == nil || (rule.Name != ical.CompTimezoneStandard && rule.Name != ical.CompTimezoneDaylight) {
+				continue
+			}
+			prop := rule.Props.Get(ical.PropTimezoneOffsetTo)
+			if prop == nil || prop.Value == "" || (offset != "" && prop.Value != offset) {
+				offset = ""
+				break
+			}
+			offset = prop.Value
+		}
+		if tzid != "" && offset != "" {
+			if parsed, err := time.Parse("-0700", offset); err == nil {
+				_, seconds := parsed.Zone()
+				fixedZones[tzid] = time.FixedZone(tzid, seconds)
+			}
+		}
+	}
 
 	masters := make([]*ical.Component, 0, len(components))
 	seen := map[string]bool{}
@@ -85,6 +110,30 @@ func ParseEvents(r io.Reader) ([]Event, error) {
 	src := calendarSource{location: time.Local}
 	events := make([]Event, 0, len(masters))
 	for _, comp := range masters {
+		uid, _ := comp.Props.Text(ical.PropUID)
+		for _, name := range []string{ical.PropDateTimeStart, ical.PropDateTimeEnd} {
+			prop := comp.Props.Get(name)
+			if prop == nil {
+				continue
+			}
+			tzid := prop.Params.Get(ical.ParamTimezoneID)
+			if tzid == "" {
+				continue
+			}
+			if _, err := time.LoadLocation(tzid); err == nil {
+				continue
+			}
+			zone := fixedZones[tzid]
+			if zone == nil {
+				return nil, fmt.Errorf("event %q: unsupported time zone %q", uid, tzid)
+			}
+			instant, err := time.ParseInLocation("20060102T150405", prop.Value, zone)
+			if err != nil {
+				return nil, fmt.Errorf("event %q %s: %w", uid, name, err)
+			}
+			prop.Params.Del(ical.ParamTimezoneID)
+			prop.SetDateTime(instant.UTC())
+		}
 		parsed := parser.componentToEvents(comp, src, "", nil, true)
 		if len(parsed) > 0 {
 			events = append(events, parsed[0])

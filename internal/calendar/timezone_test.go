@@ -102,6 +102,77 @@ END:VCALENDAR
 	}
 }
 
+func TestParseEventsImportsFixedVTIMEZONE(t *testing.T) {
+	events, err := ParseEvents(strings.NewReader(`BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Tokyo Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T000000
+TZOFFSETFROM:+0900
+TZOFFSETTO:+0900
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T000000
+TZOFFSETFROM:+0900
+TZOFFSETTO:+0900
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:meeting@example.test
+SUMMARY:Meeting
+DESCRIPTION:Join https://teams.microsoft.com/l/meetup-join/example
+DTSTART;TZID=Tokyo Standard Time:20261209T160000
+DTEND;TZID=Tokyo Standard Time:20261209T170000
+RRULE:FREQ=WEEKLY;BYDAY=WE
+END:VEVENT
+END:VCALENDAR
+`))
+	if err != nil || len(events) != 1 {
+		t.Fatalf("ParseEvents: events=%d, err=%v", len(events), err)
+	}
+	event := events[0]
+	want := time.Date(2026, time.December, 9, 7, 0, 0, 0, time.UTC)
+	if !event.Start.Equal(want) || !event.End.Equal(want.Add(time.Hour)) || event.Timezone != EventTimezoneUTC {
+		t.Fatalf("imported event time = %v–%v (%s), want %v UTC", event.Start, event.End, event.Timezone, want)
+	}
+	if event.Recurrence == nil || event.Recurrence.Frequency != "WEEKLY" || !strings.Contains(event.Description, "teams.microsoft.com") {
+		t.Fatalf("meeting metadata missing: recurrence=%+v, description=%q", event.Recurrence, event.Description)
+	}
+	store, _, _ := testStore(t)
+	if err := store.CreateEvent("src", "cal", event); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.FindEvent(event.UID)
+	if err != nil || !saved.Start.Equal(want) || saved.Recurrence == nil {
+		t.Fatalf("saved event = %+v, err=%v", saved, err)
+	}
+}
+
+func TestParseEventsRejectsChangingUnknownTimezone(t *testing.T) {
+	_, err := ParseEvents(strings.NewReader(`BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Example/Changing
+BEGIN:STANDARD
+TZOFFSETTO:+0900
+END:STANDARD
+BEGIN:DAYLIGHT
+TZOFFSETTO:+1000
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:changing@example.test
+DTSTART;TZID=Example/Changing:20261209T160000
+DTEND;TZID=Example/Changing:20261209T170000
+END:VEVENT
+END:VCALENDAR
+`))
+	if err == nil || !strings.Contains(err.Error(), `unsupported time zone "Example/Changing"`) {
+		t.Fatalf("unsupported timezone error = %v", err)
+	}
+}
+
 func TestAllDayEventDoesNotWriteTimezone(t *testing.T) {
 	store, _, calDir := testStore(t)
 	start := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.Local)
