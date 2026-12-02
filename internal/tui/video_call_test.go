@@ -186,6 +186,53 @@ func TestGoogleMeetControlsUseResponsiveRows(t *testing.T) {
 	}
 }
 
+func TestTeamsAndZoomUseVideoCallControls(t *testing.T) {
+	calls := []videoCall{
+		{provider: "Teams", url: "https://teams.microsoft.com/l/meetup-join/19%3ameeting_example/0?context=abc"},
+		{provider: "Zoom", url: "https://acme.zoom.us/j/123456789?pwd=secret"},
+	}
+	m := Model{styles: DefaultStyles()}
+	for _, call := range calls {
+		t.Run(call.provider, func(t *testing.T) {
+			for _, width := range []int{100, 20, 10} {
+				lines, hits := m.videoCallDetailLines(call, width, 7)
+				rendered := strings.Join(lines, "\n")
+				if !strings.Contains(rendered, " Join") || !strings.Contains(rendered, " Copy") ||
+					strings.Contains(rendered, call.url) {
+					t.Fatalf("meeting controls missing or URL still shown at width %d:\n%s", width, rendered)
+				}
+				if len(hits) != 2 || hits[0].kind != mouseVideoCall || hits[1].kind != mouseVideoCallCopy ||
+					hits[0].value != call.url || hits[1].value != call.url {
+					t.Fatalf("meeting actions at width %d: %#v", width, hits)
+				}
+			}
+		})
+	}
+}
+
+func TestLongMeetingURLFieldsEllipsizeWithoutChangingActions(t *testing.T) {
+	const rawURL = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_example/0?context=abc"
+	m := Model{styles: DefaultStyles()}
+	for _, field := range []struct {
+		name  string
+		lines func(string, int, int) ([]string, []detailActionHit)
+	}{
+		{name: "Location", lines: m.locationDetailLines},
+		{name: "URL", lines: m.urlDetailLines},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			lines, hits := field.lines(rawURL, 40, 7)
+			if len(lines) != 2 || strings.Contains(lines[0], "\n") || lipgloss.Width(lines[0]) > 40 ||
+				!strings.Contains(lines[0], "…") {
+				t.Fatalf("URL field did not fit with ellipsis on one line: %q", lines[0])
+			}
+			if len(hits) != 2 || hits[0].value != rawURL || hits[1].value != rawURL {
+				t.Fatalf("URL actions lost full target: %#v", hits)
+			}
+		})
+	}
+}
+
 func TestGoogleMeetFailureFeedbackRemainsClickableWhenStacked(t *testing.T) {
 	const rawURL = "https://meet.google.com/abc-defg-hij"
 	m := Model{

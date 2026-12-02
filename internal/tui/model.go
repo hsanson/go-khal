@@ -2897,11 +2897,6 @@ func (m Model) webLinkDetailLines(
 
 func (m Model) videoCallDetailLines(call videoCall, width, firstLine int) ([]string, []detailActionHit) {
 	width = max(1, width)
-	if call.provider != googleMeetProvider {
-		return []string{m.styles.detailLine("󰕧", call.provider, call.url, width)}, []detailActionHit{{
-			line: firstLine, width: width, kind: mouseVideoCall, value: call.url,
-		}}
-	}
 
 	prefix := m.styles.detailPrefix("󰕧", call.provider)
 	join := m.styles.PrimaryButton.Render(" Join")

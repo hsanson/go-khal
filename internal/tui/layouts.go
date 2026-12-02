@@ -450,11 +450,5 @@ func iconForEvent(ev calendar.Event) string {
 }
 
 func truncate(s string, n int) string {
-	if n < 1 || len(s) <= n {
-		return s
-	}
-	if n == 1 {
-		return s[:1]
-	}
-	return s[:n-1] + "..."
+	return ansi.Truncate(s, n, "…")
 }
