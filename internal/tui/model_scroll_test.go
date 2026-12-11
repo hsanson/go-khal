@@ -1383,3 +1383,76 @@ func TestCalendarsAndDetailsPanesStayAligned(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskEditorKeepsFocusVisibleAfterValidationError(t *testing.T) {
+	m := NewTaskModeModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{}, nil)
+	m.width, m.height = 90, 22
+	m.openTodoFormNew()
+	m.todoForm.description = strings.Repeat("A long description that wraps across the editor pane. ", 60)
+	m.todoForm.startDate, m.todoForm.startTime = "2026-10-03", "09:15"
+	for _, dueDate := range []string{"2026-10-03", "2026-10-02"} {
+		m.todoForm.dueDate, m.todoForm.dueTime = dueDate, "09:15"
+		_, _, err := parseTodoFormTimesOptional(*m.todoForm)
+		if err == nil || err.Error() != "due must be after start" {
+			t.Fatalf("invalid task schedule error for due date %s = %v", dueDate, err)
+		}
+		m.todoForm.errMsg = err.Error()
+
+		for _, tc := range []struct{ key, focus string }{
+			{"due-date", " Due date:"},
+			{"start-date", " Start date:"},
+			{"description", " Description:"},
+			{"form-save", "Save"},
+		} {
+			setTodoEditorCursor(t, &m, tc.key)
+			assertEditorFocusVisible(t, m, tc.focus, "Error: due must be after start")
+		}
+		setTodoEditorCursor(t, &m, "due-date")
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		m = *modelValue(t, updated)
+		assertEditorFocusVisible(t, m, " Due time:", "Error: due must be after start")
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		m = *modelValue(t, updated)
+		if editorRowKey(m.todoEditorRows()[m.todoForm.cursor]) != "start-date" {
+			t.Fatal("moving down did not select Start date")
+		}
+		assertEditorFocusVisible(t, m, " Start date:", "Error: due must be after start")
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+		m = *modelValue(t, updated)
+		assertEditorFocusVisible(t, m, " Due time:", "Error: due must be after start")
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+		m = *modelValue(t, updated)
+		assertEditorFocusVisible(t, m, " Due date:", "Error: due must be after start")
+	}
+}
+
+func TestEventEditorKeepsFocusVisibleAfterValidationError(t *testing.T) {
+	m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{}, nil)
+	m.width, m.height = 90, 22
+	m.openEventFormNew()
+	m.eventForm.description = strings.Repeat("A long description that wraps across the editor pane. ", 60)
+	m.eventForm.errMsg = "invalid time range"
+
+	for _, tc := range []struct{ key, focus string }{
+		{"description", " Description:"},
+		{"date", " Date:"},
+		{"form-save", "Save"},
+	} {
+		setEventEditorCursor(t, &m, tc.key)
+		assertEditorFocusVisible(t, m, tc.focus, "Error: invalid time range")
+	}
+}
+
+func assertEditorFocusVisible(t *testing.T, m Model, focus, errMsg string) {
+	t.Helper()
+	view := m.View()
+	if got := lipgloss.Height(view); got != m.height {
+		t.Fatalf("editor height = %d, terminal height = %d:\n%s", got, m.height, view)
+	}
+	if !strings.Contains(view, errMsg) || !strings.Contains(ansi.Strip(view), focus) {
+		t.Fatalf("editor lost error or focused row %q:\n%s", focus, view)
+	}
+	if got := strings.Count(view, "╰"); got != 3 {
+		t.Fatalf("editor bottom borders = %d, want 3:\n%s", got, view)
+	}
+}

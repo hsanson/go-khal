@@ -835,7 +835,11 @@ func (m Model) renderEventFormMainPanel(width, panelHeight int) string {
 	if label := eventEditScopeLabel(m.eventForm.editScope); m.eventForm.mode == "edit" && label != "" {
 		header = lipgloss.JoinHorizontal(lipgloss.Left, header, m.styles.Subtle.Render("  ["+label+"]"))
 	}
-	body := m.renderEventEditorList(max(1, width-4), max(1, panelHeight-4))
+	bodyHeight := max(1, panelHeight-4)
+	if strings.TrimSpace(m.eventForm.errMsg) != "" {
+		bodyHeight = max(1, bodyHeight-2)
+	}
+	body := m.renderEventEditorList(max(1, width-4), bodyHeight)
 	if strings.TrimSpace(m.eventForm.errMsg) != "" {
 		body = lipgloss.JoinVertical(lipgloss.Left, m.styles.Error.Render("Error: "+m.eventForm.errMsg), "", body)
 	}
@@ -899,7 +903,11 @@ func (m Model) renderTodoFormMainPanel(width, panelHeight int) string {
 	if m.todoForm.mode == "edit" {
 		header = m.styles.PanelTitle.Render("Edit Task")
 	}
-	body := m.renderTodoEditorList(max(1, width-4), max(1, panelHeight-4))
+	bodyHeight := max(1, panelHeight-4)
+	if strings.TrimSpace(m.todoForm.errMsg) != "" {
+		bodyHeight = max(1, bodyHeight-2)
+	}
+	body := m.renderTodoEditorList(max(1, width-4), bodyHeight)
 	if strings.TrimSpace(m.todoForm.errMsg) != "" {
 		body = lipgloss.JoinVertical(lipgloss.Left, m.styles.Error.Render("Error: "+m.todoForm.errMsg), "", body)
 	}
