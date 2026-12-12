@@ -43,13 +43,13 @@ Requirements:
 Download the archive for your platform from the [GitHub releases page](https://github.com/hsanson/go-khal/releases).
 
 Release artifacts are named by version, OS, and CPU architecture, for example
-`go-khal_v0.8.0_linux_amd64.tar.gz`, `go-khal_v0.8.0_darwin_arm64.tar.gz`, and
-`go-khal_v0.8.0_windows_amd64.zip`.
+`go-khal_v0.9.0_linux_amd64.tar.gz`, `go-khal_v0.9.0_darwin_arm64.tar.gz`, and
+`go-khal_v0.9.0_windows_amd64.zip`.
 
 Linux x86_64 example:
 
 ```bash
-export VERSION=0.8.0
+export VERSION=0.9.0
 curl -LO "https://github.com/hsanson/go-khal/releases/download/v${VERSION}/go-khal_v${VERSION}_linux_amd64.tar.gz"
 curl -LO "https://github.com/hsanson/go-khal/releases/download/v${VERSION}/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
@@ -76,47 +76,6 @@ Print the application and build toolchain versions:
 go-khal version
 ```
 
-## Quick Start
-
-Generate config sources from local
-[vdirsyncer](https://github.com/pimutils/vdirsyncer) storage directories:
-
-```bash
-go-khal config from-vdirsyncer
-```
-
-> [!WARNING]
-> If `$HOME/.config/khal/config` already exists, `from-vdirsyncer` updates it in place.
-> Discovered sources are added if not already in the configuration or updated if already
-> in the configuration. Unmatched calendars and other settings are preserved.
-
-Pass a config path when [vdirsyncer](https://github.com/pimutils/vdirsyncer)
-uses a non-default location:
-
-```bash
-go-khal config from-vdirsyncer /path/to/vdirsyncer/config
-```
-
-Add a calendar or addressbook source manually:
-
-```bash
-go-khal config add-source --path /path/to/vdir/calendar --type calendar --display-name "Personal" --color "#4caf50" --email user@example.com
-go-khal config add-source --path /path/to/vdir/addressbook --type addressbook --display-name "Contacts"
-```
-
-List calendars and visibility:
-
-```bash
-go-khal config list-calendars
-```
-
-Hide or show one calendar:
-
-```bash
-go-khal config hide-calendar --path /path/to/vdir/calendar
-go-khal config show-calendar --path /path/to/vdir/calendar
-```
-
 ## Launch
 
 Launch the interactive calendar:
@@ -135,6 +94,130 @@ Create a task directly in the same editor used by the interactive calendar:
 
 ```bash
 go-khal todo new
+```
+
+## Configuration
+
+### Base Configuration
+
+go-khal reads `${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/config.toml` for
+locale and UI settings. It creates this file on first use if it does not exist.
+
+```toml
+[locale]
+week_starts_on = "monday"
+time_format = "15:04"
+date_format = "2006-01-02"
+long_date_format = "2006-01-02"
+date_time_format = "2006-01-02 15:04"
+long_date_time_format = "2006-01-02 15:04"
+
+[ui]
+default_view = "agenda"
+sidebar_width = 30
+minimap_start_time = "08:00"
+minimap_end_time = "18:00"
+recurrence_lookback_months = 12
+recurrence_lookahead_months = 24
+hidden_calendar_paths = []
+```
+
+The locale formats use Go time layouts. The shared collections file is
+`${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/calendars.toml`; override it with
+`--calendars PATH`. If it does not exist, the app starts with no collections.
+
+### Collections Configuration
+
+go-khal reads `${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/calendars.toml` to get
+calendar collections.
+
+```toml
+[[calendars]]
+path = "/home/user/.local/share/calendars/personal"
+type = ["events", "tasks"]
+name = "Personal"
+color = "#4caf50"
+readonly = false
+addresses = ["user@example.com"]
+
+[[calendars]]
+path = "/home/user/.local/share/contacts/personal"
+type = "contacts"
+```
+
+- `path`: Required absolute path of the calendar storage.
+- `type`: Required string or array of strings with values `"contacts"`,
+`"events"`, or `"tasks"`.
+  - `contacts`: VCARD files contain contacts used to display birthdays and
+    anniversaries.
+  - `events`: Calendar files contain VEVENT entries. Used to display and manage
+    calendar events.
+  - `tasks`: Calendar files contain VTODO entries. Used to display and manage tasks.
+- `name`: Optional calendar name shown in the UI. If not present uses calendar
+  metadata from the server.
+- `color`: Optional calendar color shown in the UI. If not present uses calendar
+  metadata from the server.
+- `readonly`: Marks the calendar as readonly.
+
+Readonly calendars are not selectable when creating, editing, moving, or copying
+events and tasks. Calendars without the matching `events` or `tasks` type are
+also excluded from the corresponding selector.
+
+For example, Google calendars do not support VTODOs. Set `type = "events"` to
+prevent creating tasks there.
+
+### Vdirsyncer Import
+
+The easiest way to create `calendars.toml` configuration is to import the
+calendars from vdirsyncer configuration:
+
+```bash
+go-khal config from-vdirsyncer
+```
+
+This command creates or updates the calendars.toml configuration from vdirsyncer
+configuration.
+
+If no collections are found, nothing is written. Supply a vdirsyncer config path
+as an optional argument:
+
+```bash
+go-khal config from-vdirsyncer /path/to/vdirsyncer/config
+```
+
+You can also add a collection manually:
+
+```bash
+go-khal config add-source --path /path/to/vdir/calendar --type events,tasks --display-name Personal --color '#4caf50'
+go-khal config add-source --path /path/to/vdir/addressbook --type contacts --display-name Contacts
+```
+
+Inspect collections and set persistent calendar visibility:
+
+```bash
+go-khal config list-sources
+go-khal config list-calendars
+go-khal config hide-calendar --path /path/to/vdir/calendar
+go-khal config show-calendar --path /path/to/vdir/calendar
+```
+
+### Theme Configuration
+
+The UI theme syncs with Omarchy currently selected theme. If you prefer to
+create your own theme then copy the Omarchy generated theme and modify it to
+your taste:
+
+```sh
+mkdir -p ~/.config/go-khal/theme.toml
+cp ~/.local/state/omarchy/current/theme/go-khal.toml ~/.config/go-khal/theme.toml
+```
+
+The `~/.config/go-khal/theme.toml` takes precedence over the Omarchy generated
+one. If Omarchy generated theme file does not exist refresh the theme so Omarchy
+generates it:
+
+```sh
+omarchy theme refresh
 ```
 
 ## Integrations
@@ -245,29 +328,17 @@ mkdir -p ~/.local/bin
 ln -s "$(command -v go-khal)" ~/.local/bin/khal
 ```
 
+`config from-vdirsyncer` creates or updates `~/.config/khal/config` without
+go-khal-specific settings; go-khal itself reads TOML instead.
+
+The command also updates `${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/config.toml`
+and `${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/calendars.toml`. It preserves
+manual collection settings and unmatched khal entries.
+
 Ensure `~/.local/bin` is in the environment inherited by Quickshell. The
 `printformats` and JSON `list` commands implement only the argument forms used
 by [omarchy-calendar](https://github.com/derekross/omarchy-calendar), not the
 complete khal CLI.
-
-### Theme
-
-The UI theme syncs with Omarchy currently selected theme. If you prefer to
-create your own theme then copy the Omarchy generated theme and modify it to
-your taste:
-
-```sh
-mkdir -p ~/.config/go-khal/theme.toml
-cp ~/.local/state/omarchy/current/theme/go-khal.toml ~/.config/go-khal/theme.toml
-```
-
-The `~/.config/go-khal/theme.toml` takes precedence over the Omarchy generated
-one. If Omarchy generated theme file does not exist refresh the theme so Omarchy
-generates it:
-
-```sh
-omarchy theme refresh
-```
 
 ## Screenshots
 
@@ -287,76 +358,3 @@ omarchy theme refresh
 
 ![Task edit form](img/task-edit.png)
 
-## Configuration
-
-go-khal uses the same configuration file as
-[pimutils/khal](https://github.com/pimutils/khal), with an additional global
-`[go-khal]` section for go-khal settings.
-
-It chooses the first applicable configuration path in this order:
-
-1. The path passed with `--config PATH`.
-2. `$XDG_CONFIG_HOME/khal/config` when `XDG_CONFIG_HOME` is set.
-3. `$HOME/.config/khal/config` when `XDG_CONFIG_HOME` is not set.
-
-```ini
-[calendars]
-[[personal]]
-path = ~/.local/share/calendars/personal
-color = '#4caf50'
-addresses = user@example.com
-
-[[work]]
-path = ~/.local/share/calendars/work
-readonly = true
-
-[[contacts]]
-path = ~/.local/share/contacts/personal
-type = birthdays
-
-[locale]
-firstweekday = 0
-timeformat = %H:%M
-dateformat = %Y-%m-%d
-longdateformat = %Y-%m-%d
-datetimeformat = %Y-%m-%d %H:%M
-longdatetimeformat = %Y-%m-%d %H:%M
-
-[go-khal]
-default_view = agenda
-sidebar_width = 30
-minimap_start_time = 08:00
-minimap_end_time = 18:00
-recurrence_lookback_months = 12
-recurrence_lookahead_months = 24
-hidden_calendar_paths =
-```
-
-Supported calendar types are `calendar`, `discover`, and `birthdays`.
-`discover` expands khal-style glob paths, including `**`. Calendar `readonly`
-and `addresses` settings are honored. Unused khal sections and fields are
-ignored and preserved when go-khal updates the file.
-
-`firstweekday` accepts khal values `0` (Monday) through `6` (Sunday). Consumed
-date/time formats support `%%`, `%a`, `%A`, `%b`, `%B`, `%c`, `%d`, `%e`, `%F`,
-`%H`, `%I`, `%j`, `%m`, `%M`, `%p`, `%r`, `%R`, `%S`, `%T`, `%x`, `%X`, `%y`,
-`%Y`, `%z`, `%Z`, `%n`, and `%t`, plus supported `-`, `_`, and `0` padding
-forms. Unsupported directives produce an actionable error instead of silently
-rendering the wrong value. go-khal currently uses the host timezone and ignores
-khal's custom `local_timezone` and `default_timezone` settings.
-
-### Notes
-
-- Paths expand `~` and environment variables. Direct `calendar` and `birthdays`
-  paths name one folder; `discover` paths expand matching calendar folders.
-- `go-khal config from-vdirsyncer` upserts discovered concrete vdir folders
-  without removing unmatched khal calendars.
-- Calendar display name/color are read from `displayname` or `.displayname`,
-  and `color` or `.color` when present.
-- Hidden calendars are excluded from agenda, details, editor lists, todos, and
-  Omarchy JSON output.
-- Readonly calendars remain visible but are excluded from every write path.
-- Events and tasks are created, updated, and deleted directly in source `.ics`
-  files.
-- Birthday `.vcf` files are also used for attendee suggestions.
-- Notifications are written as display alarms.
