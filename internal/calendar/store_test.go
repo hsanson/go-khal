@@ -16,9 +16,9 @@ func TestVCardDeathDateEvents(t *testing.T) {
 	to := time.Date(2029, 1, 1, 0, 0, 0, 0, time.Local)
 	cases := []struct {
 		name, properties, summary string
-		years []int
-		month time.Month
-		day int
+		years                     []int
+		month                     time.Month
+		day                       int
 	}{
 		{"born and deceased", "BDAY:1980-04-05\nDEATHDATE:2025-06-07", "Ada 1980--2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
 		{"only death", "DEATHDATE:2025-06-07", "Ada 2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
