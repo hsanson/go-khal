@@ -16,21 +16,17 @@ without issues but cannot guarantee there won't be issues with other calendars.
 
 ## Features
 
-- Keyboard- and mouse-driven terminal calendar with months list, agenda, details pane, and calendar toggles; complete event and task descriptions wrap in Details and remain available through scrolling
-- Google Meet, Microsoft Teams, and Zoom links provide Join (via the operating system's default app) and Copy controls
-- Event Location and URL fields containing web links provide Open and Copy controls while preserving their original text
-- Minimap with a weekly overview: click events to jump to them, or click empty time to stage a one-hour slot for `n`
-- Separate agenda and task modes, agenda page movement, and show-all mode
-- Event and task create/edit/delete support from the interactive calendar, with
-  confirmed destructive actions in edit forms
+- Keyboard- and mouse-driven terminal calendar.
+- Detects Google Meet, Microsoft Teams, and Zoom links in events descriptions, location, and URL fields and displays "Join call" and "Copy" controls.
+- Event Location and URL fields containing web links provide "Open" and "Copy" controls.
+- Clickable calendar minimap with a weekly overview.
+- Separate agenda and task modes.
 - Event attendees auto-completion from VCARD contacts.
 - Birthday events from VCARD contacts.
-- Configurable calendar and addressbook sources that point directly at
-  [vdirsyncer](https://github.com/pimutils/vdirsyncer) folders
 - Per-calendar metadata (display name, color) including discovery from `displayname`/`color` files
 - Per-calendar show/hide controls to include/exclude all events and todos
 - Optional Nerd Font glyphs for the richest terminal rendering
-- Omarchy themes generated from the app template, with live reload on Linux; pane backgrounds remain terminal-default
+- Omarchy themes synchronization via theme templates.
 
 ## Installation
 
@@ -47,13 +43,13 @@ Requirements:
 Download the archive for your platform from the [GitHub releases page](https://github.com/hsanson/go-khal/releases).
 
 Release artifacts are named by version, OS, and CPU architecture, for example
-`go-khal_v0.7.0_linux_amd64.tar.gz`, `go-khal_v0.7.0_darwin_arm64.tar.gz`, and
-`go-khal_v0.7.0_windows_amd64.zip`.
+`go-khal_v0.8.0_linux_amd64.tar.gz`, `go-khal_v0.8.0_darwin_arm64.tar.gz`, and
+`go-khal_v0.8.0_windows_amd64.zip`.
 
 Linux x86_64 example:
 
 ```bash
-export VERSION=0.7.0
+export VERSION=0.8.0
 curl -LO "https://github.com/hsanson/go-khal/releases/download/v${VERSION}/go-khal_v${VERSION}_linux_amd64.tar.gz"
 curl -LO "https://github.com/hsanson/go-khal/releases/download/v${VERSION}/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
@@ -90,7 +86,7 @@ go-khal config from-vdirsyncer
 ```
 
 > [!WARNING]
-> If `khal/config` already exists, `from-vdirsyncer` updates it in place.
+> If `$HOME/.config/khal/config` already exists, `from-vdirsyncer` updates it in place.
 > Discovered sources are added if not already in the configuration or updated if already
 > in the configuration. Unmatched calendars and other settings are preserved.
 
@@ -255,23 +251,22 @@ complete khal CLI.
 
 ### Theme
 
-The interactive UI installs `~/.config/omarchy/themed/go-khal.toml.tpl` from
-its embedded template at startup, unless that path contains a personal file or
-symlink. It updates an older app-managed template but does not run an Omarchy
-refresh. The template maps Omarchy's foreground, muted, accent, selection, and
-terminal colors to calendar, task, border, and form roles. Apply a theme with
-`omarchy theme set <name>` (or refresh it) to generate
-`~/.local/state/omarchy/current/theme/go-khal.toml`.
+The UI theme syncs with Omarchy currently selected theme. If you prefer to
+create your own theme then copy the Omarchy generated theme and modify it to
+your taste:
 
-At startup, `~/.config/go-khal/theme.toml` takes precedence over the generated
-file as a complete `[colors]` theme, not a merge; copy the generated file to
-customize its roles. An invalid personal theme stops startup with an error.
-Otherwise, go-khal uses the generated file, then its built-in colors if no
-valid generated file exists. An invalid generated file at startup warns and
-falls back; invalid live updates retain the last valid theme. Linux watches
-only generated themes; changes to a personal override take effect after
-restarting go-khal. A newly installed template does not invalidate an older
-generated file until the next theme change.
+```sh
+mkdir -p ~/.config/go-khal/theme.toml
+cp ~/.local/state/omarchy/current/theme/go-khal.toml ~/.config/go-khal/theme.toml
+```
+
+The `~/.config/go-khal/theme.toml` takes precedence over the Omarchy generated
+one. If Omarchy generated theme file does not exist refresh the theme so Omarchy
+generates it:
+
+```sh
+omarchy theme refresh
+```
 
 ## Screenshots
 
