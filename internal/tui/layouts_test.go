@@ -12,6 +12,16 @@ import (
 	"github.com/muesli/termenv"
 )
 
+func TestDeathAnniversaryAgendaShowsOnlyIconAndTitle(t *testing.T) {
+	day := time.Date(2026, time.June, 7, 0, 0, 0, 0, time.Local)
+	ev := calendar.Event{Summary: "Ada 1980--2025", Kind: calendar.EventKindDeathAnniversary, Start: day, End: day.AddDate(0, 0, 1), AllDay: true, Recurring: true}
+	items := []AgendaListItem{{Day: day, Start: day, End: ev.End, Event: &ev}}
+	line := agendaEventLine(renderAgendaFromItems(items, 60, 6, "15:04", DefaultStyles(), 0, 0, false).Text)
+	if line != "   Ada 1980--2025" || strings.Contains(ev.Summary, "") {
+		t.Fatalf("death anniversary agenda = %q, summary = %q", line, ev.Summary)
+	}
+}
+
 func TestInteractiveAgendaTruncatesByDisplayWidth(t *testing.T) {
 	day := time.Date(2026, time.October, 5, 0, 0, 0, 0, time.Local)
 	event := calendar.Event{

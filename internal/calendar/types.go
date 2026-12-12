@@ -60,8 +60,9 @@ type Alarm struct {
 }
 
 const (
-	EventKindBirthday    = "birthday"
-	EventKindAnniversary = "anniversary"
+	EventKindBirthday         = "birthday"
+	EventKindAnniversary      = "anniversary"
+	EventKindDeathAnniversary = "death-anniversary"
 
 	SpecialSourceBirthdays   = "__special__"
 	SpecialCalendarBirthdays = "birthdays-anniversaries"

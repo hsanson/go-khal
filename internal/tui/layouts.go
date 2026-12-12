@@ -160,7 +160,7 @@ func renderAgendaFromItems(items []AgendaListItem, width, maxLines int, timeFmt 
 			if eventRSVPIsNo(ev) {
 				textStyle = styles.Subtle
 			}
-			if ev.AllDay && (ev.Kind == calendar.EventKindBirthday || ev.Kind == calendar.EventKindAnniversary) {
+			if ev.AllDay && (ev.Kind == calendar.EventKindBirthday || ev.Kind == calendar.EventKindAnniversary || ev.Kind == calendar.EventKindDeathAnniversary) {
 				line = fmt.Sprintf("  %s %s", icon, ev.Summary)
 			} else if ev.AllDay {
 				line = fmt.Sprintf("  %s all-day  %s", icon, ev.Summary)
@@ -434,6 +434,9 @@ func iconForEvent(ev calendar.Event) string {
 	}
 	if ev.Kind == calendar.EventKindAnniversary {
 		return ""
+	}
+	if ev.Kind == calendar.EventKindDeathAnniversary {
+		return ""
 	}
 	if ev.Recurring {
 		return "󰑖"

@@ -11,6 +11,71 @@ import (
 	"github.com/hsanson/go-khal/internal/config"
 )
 
+func TestVCardDeathDateEvents(t *testing.T) {
+	from := time.Date(2023, 1, 1, 0, 0, 0, 0, time.Local)
+	to := time.Date(2029, 1, 1, 0, 0, 0, 0, time.Local)
+	cases := []struct {
+		name, properties, summary string
+		years []int
+		month time.Month
+		day int
+	}{
+		{"born and deceased", "BDAY:1980-04-05\nDEATHDATE:2025-06-07", "Ada 1980--2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
+		{"only death", "DEATHDATE:2025-06-07", "Ada 2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
+		{"yearless death", "BDAY:1980-04-05\nDEATHDATE:--06-07", "Ada", []int{2023, 2024, 2025, 2026, 2027, 2028}, time.June, 7},
+		{"yearless leap day", "DEATHDATE:--0229", "Ada", []int{2024, 2028}, time.February, 29},
+		{"full leap day", "DEATHDATE:2024-02-29", "Ada 2024", []int{2024, 2028}, time.February, 29},
+		{"date time written day", "DEATHDATE:2025-06-07T23:30:00-12:00", "Ada 2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
+		{"compact date time", "DEATHDATE:20250607T233000Z", "Ada 2025", []int{2025, 2026, 2027, 2028}, time.June, 7},
+		{"text suppresses birthday", "BDAY:1980-04-05\nDEATHDATE;VALUE=text:2025-06-07", "", nil, 0, 0},
+		{"invalid suppresses birthday", "BDAY:1980-04-05\nDEATHDATE:2025-02-30", "", nil, 0, 0},
+		{"multiple birthdays suppressed", "BDAY:1980-04-05\nBDAY:1981-04-06\nDEATHDATE:2025-02-30", "", nil, 0, 0},
+		{"empty suppresses birthday", "BDAY:1980-04-05\nDEATHDATE:", "", nil, 0, 0},
+		{"legacy death ignored", "X-DEATHDATE:2025-06-07", "", nil, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "person.vcf")
+			body := "BEGIN:VCARD\nVERSION:4.0\nFN:Ada\n" + tc.properties + "\nEND:VCARD\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			events, err := readVCardFile(path, "contacts", &Store{rangeStart: &from, rangeEnd: &to})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != len(tc.years) {
+				t.Fatalf("events = %+v, want %d", events, len(tc.years))
+			}
+			for i, ev := range events {
+				if ev.Kind != EventKindDeathAnniversary || ev.Summary != tc.summary || ev.Start.Year() != tc.years[i] ||
+					ev.Start.Month() != tc.month || ev.Start.Day() != tc.day || !ev.AllDay || !ev.Recurring ||
+					ev.RepeatPattern != "FREQ=YEARLY" || ev.Source != SpecialSourceBirthdays {
+					t.Errorf("event %d = %+v", i, ev)
+				}
+			}
+		})
+	}
+}
+
+func TestDeathDateDoesNotChangeAnniversariesOrLegacyProperties(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+	to := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+	path := filepath.Join(t.TempDir(), "person.vcf")
+	body := "BEGIN:VCARD\nVERSION:4.0\nFN:Ada\nBDAY:1980-04-05\nDEATHDATE;VALUE=text:Unknown\nX-DEATHDATE:2025-06-07\nANNIVERSARY:2001-08-09\nX-ANNIVERSARY:2002-10-11\nEND:VCARD\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	events, err := readVCardFile(path, "contacts", &Store{rangeStart: &from, rangeEnd: &to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Kind != EventKindAnniversary || events[1].Kind != EventKindAnniversary ||
+		events[0].Start.Month() != time.August || events[1].Start.Month() != time.October {
+		t.Fatalf("anniversaries with death date = %+v", events)
+	}
+}
+
 func TestParseEventsReadsMultipleVEVENTs(t *testing.T) {
 	events, err := ParseEvents(strings.NewReader(`BEGIN:VCALENDAR
 VERSION:2.0

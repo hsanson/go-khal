@@ -22,7 +22,7 @@ without issues but cannot guarantee there won't be issues with other calendars.
 - Clickable calendar minimap with a weekly overview.
 - Separate agenda and task modes.
 - Event attendees auto-completion from VCARD contacts.
-- Birthday events from VCARD contacts.
+- Birthday, death-anniversary, and other anniversary events from vCard contacts.
 - Per-calendar metadata (display name, color) including discovery from `displayname`/`color` files
 - Per-calendar show/hide controls to include/exclude all events and todos
 - Optional Nerd Font glyphs for the richest terminal rendering
@@ -144,7 +144,8 @@ go-khal todo new
 `go-khal agenda` writes one upcoming event per line for status bars, scripts,
 and other tools that consume plain text. Pass an optional positive `COUNT` to
 limit the number of events. Use `--max-length` to limit each line's width or
-`--birthdays` to show birthdays and anniversaries instead of regular events.
+`--birthdays` to show birthdays, death anniversaries, and other anniversaries
+instead of regular events.
 
 ```bash
 go-khal agenda

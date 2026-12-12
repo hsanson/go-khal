@@ -13,6 +13,7 @@ func TestAgendaEventsExcludesBirthdaysByDefault(t *testing.T) {
 		{Summary: "Past", Start: now.Add(-2 * time.Hour), End: now.Add(-time.Hour)},
 		{Summary: "Birthday", Kind: calendar.EventKindBirthday, Start: now.Add(time.Hour), End: now.Add(2 * time.Hour)},
 		{Summary: "Anniversary", Kind: calendar.EventKindAnniversary, Start: now.Add(2 * time.Hour), End: now.Add(3 * time.Hour)},
+		{Summary: "Death day", Kind: calendar.EventKindDeathAnniversary, Start: now.Add(2 * time.Hour), End: now.Add(3 * time.Hour)},
 		{Summary: "Meeting", Start: now.Add(3 * time.Hour), End: now.Add(4 * time.Hour)},
 	}
 
@@ -28,6 +29,7 @@ func TestAgendaEventsCanShowOnlyBirthdaysAndAnniversaries(t *testing.T) {
 	events := []calendar.Event{
 		{Summary: "Birthday", Kind: calendar.EventKindBirthday, Start: now.Add(time.Hour), End: now.Add(2 * time.Hour)},
 		{Summary: "Anniversary", Kind: calendar.EventKindAnniversary, Start: now.Add(2 * time.Hour), End: now.Add(3 * time.Hour)},
+		{Summary: "Death day", Kind: calendar.EventKindDeathAnniversary, Start: now.Add(2 * time.Hour), End: now.Add(3 * time.Hour)},
 		{Summary: "Meeting", Start: now.Add(3 * time.Hour), End: now.Add(4 * time.Hour)},
 	}
 
@@ -35,5 +37,10 @@ func TestAgendaEventsCanShowOnlyBirthdaysAndAnniversaries(t *testing.T) {
 
 	if len(got) != 1 || got[0].Summary != "Birthday" {
 		t.Fatalf("birthday agenda events = %#v, want only first birthday item", got)
+	}
+
+	got = agendaEvents(events, now, true, 0)
+	if len(got) != 3 || got[2].Summary != "Death day" {
+		t.Fatalf("birthday agenda events = %#v, want death day included", got)
 	}
 }

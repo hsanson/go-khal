@@ -910,8 +910,38 @@ func birthdayEventsFromCard(card vcard.Card, sourceName string, filePath string,
 	}
 
 	out := make([]Event, 0, 16)
-	for i, v := range card.Values(vcard.FieldBirthday) {
-		out = append(out, recurringAllDayFromDateValue(v, EventKindBirthday, name, sourceName, filePath, i, store)...)
+	if _, deceased := card["DEATHDATE"]; deceased {
+		birthYear := 0
+		for _, value := range card.Values(vcard.FieldBirthday) {
+			if date, hasYear, ok := parseVCardDate(value); ok && hasYear {
+				birthYear = date.Year()
+				break
+			}
+		}
+		for i, field := range card["DEATHDATE"] {
+			if strings.EqualFold(field.Params.Get("VALUE"), "text") {
+				continue
+			}
+			date, hasYear, ok := parseVCardDate(field.Value)
+			if !ok {
+				continue
+			}
+			summary := name
+			if hasYear {
+				if birthYear != 0 {
+					summary += fmt.Sprintf(" %d--%d", birthYear, date.Year())
+				} else {
+					summary += fmt.Sprintf(" %d", date.Year())
+				}
+			}
+			from, to := store.birthdayWindow(time.Now())
+			uid := fmt.Sprintf("death:%s:%s:%d:%02d%02d", sourceName, filePath, i, date.Month(), date.Day())
+			out = append(out, makeBirthdayInstances(uid, summary, EventKindDeathAnniversary, filePath, date.Month(), date.Day(), hasYear, date.Year(), from, to)...)
+		}
+	} else {
+		for i, v := range card.Values(vcard.FieldBirthday) {
+			out = append(out, recurringAllDayFromDateValue(v, EventKindBirthday, name, sourceName, filePath, i, store)...)
+		}
 	}
 	annValues := append([]string{}, card.Values(vcard.FieldAnniversary)...)
 	annValues = append(annValues, card.Values("X-ANNIVERSARY")...)
@@ -949,8 +979,13 @@ func recurringAllDayFromDateValue(raw string, kind string, contactName string, s
 
 func parseVCardDate(v string) (time.Time, bool, bool) {
 	v = strings.TrimSpace(v)
-	if len(v) >= 10 {
+	if len(v) == 10 || len(v) > 10 && v[10] == 'T' && validVCardDateTime(v) {
 		if t, err := time.Parse("2006-01-02", v[:10]); err == nil {
+			return t, true, true
+		}
+	}
+	if len(v) > 8 && v[8] == 'T' && validVCardDateTime(v) {
+		if t, err := time.Parse("20060102", v[:8]); err == nil {
 			return t, true, true
 		}
 	}
@@ -959,22 +994,34 @@ func parseVCardDate(v string) (time.Time, bool, bool) {
 			return t, true, true
 		}
 	}
-	if len(v) == 5 && v[0] == '-' && v[1] == '-' {
-		if t, err := time.Parse("--01-02", v); err == nil {
+	if len(v) == 7 && strings.HasPrefix(v, "--") {
+		if t, err := time.Parse("2006-01-02", "2000"+v[1:]); err == nil {
 			return t, false, true
 		}
 	}
 	if len(v) == 6 && strings.HasPrefix(v, "--") {
-		if t, err := time.Parse("--0102", v); err == nil {
+		if t, err := time.Parse("20060102", "2000"+v[2:]); err == nil {
 			return t, false, true
 		}
 	}
 	if len(v) == 4 {
-		if t, err := time.Parse("0102", v); err == nil {
+		if t, err := time.Parse("20060102", "2000"+v); err == nil {
 			return t, false, true
 		}
 	}
 	return time.Time{}, false, false
+}
+
+func validVCardDateTime(v string) bool {
+	for _, layout := range []string{
+		time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04:05Z0700",
+		"20060102T150405", "20060102T150405Z0700", "20060102T150405Z",
+	} {
+		if _, err := time.Parse(layout, v); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) birthdayWindow(now time.Time) (time.Time, time.Time) {
@@ -1008,6 +1055,9 @@ func makeBirthdayInstances(uidBase, summary, kind, filePath string, month time.M
 	for year := from.Year() - 1; year <= to.Year()+1; year++ {
 		start := time.Date(year, month, day, 0, 0, 0, 0, time.Local)
 		if start.Month() != month || start.Day() != day {
+			continue
+		}
+		if kind == EventKindDeathAnniversary && hasYear && year < originalYear {
 			continue
 		}
 		if start.Before(from) || !start.Before(to) {

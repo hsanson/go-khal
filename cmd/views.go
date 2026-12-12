@@ -44,7 +44,7 @@ func newAgendaCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&showBirthdays, "birthdays", false, "show birthdays and anniversaries instead of events")
+	cmd.Flags().BoolVar(&showBirthdays, "birthdays", false, "show birthdays, death anniversaries, and other anniversaries instead of events")
 	cmd.Flags().IntVar(&maxLength, "max-length", 0, "maximum output line length")
 	return cmd
 }
@@ -55,7 +55,7 @@ func agendaEvents(events []calendar.Event, now time.Time, birthdaysOnly bool, li
 		if ev.End.Before(now) {
 			continue
 		}
-		isBirthday := ev.Kind == calendar.EventKindBirthday || ev.Kind == calendar.EventKindAnniversary
+		isBirthday := ev.Kind == calendar.EventKindBirthday || ev.Kind == calendar.EventKindAnniversary || ev.Kind == calendar.EventKindDeathAnniversary
 		if birthdaysOnly != isBirthday {
 			continue
 		}
