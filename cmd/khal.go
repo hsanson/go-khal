@@ -55,7 +55,7 @@ func newPrintFormatsCommand() *cobra.Command {
 		Short: "Print khal-compatible date and time format samples",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
@@ -88,7 +88,7 @@ func newListCommand() *cobra.Command {
 			if !cmd.Flags().Changed("day-format") || dayFormat != "" {
 				return errors.New("--day-format must be supplied with an empty value")
 			}
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}

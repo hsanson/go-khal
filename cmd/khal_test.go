@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -37,23 +38,18 @@ END:VCALENDAR
 	if err := os.WriteFile(filepath.Join(calendarPath, "events.ics"), []byte(ics), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, "config")
-	configBody := `[calendars]
-[[Personal]]
-path = ` + calendarPath + `
-color = '#123456'
-
-[locale]
-timeformat = %H:%M
-longdateformat = %Y-%m-%d
-`
-	if err := os.WriteFile(configPath, []byte(configBody), 0o644); err != nil {
+	configPath := filepath.Join(root, "config.toml")
+	calendarsFile := filepath.Join(root, "calendars.toml")
+	if err := os.WriteFile(configPath, []byte("[locale]\ntime_format = \"15:04\"\nlong_date_format = \"2006-01-02\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	oldConfigPath := cfgPath
-	cfgPath = configPath
-	t.Cleanup(func() { cfgPath = oldConfigPath })
+	calendarsBody := "[[calendars]]\npath = " + strconv.Quote(calendarPath) + "\ntype = [\"events\", \"tasks\"]\ncolor = \"#123456\"\n"
+	if err := os.WriteFile(calendarsFile, []byte(calendarsBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldConfigPath, oldCalendarsPath := cfgPath, calendarsPath
+	cfgPath, calendarsPath = configPath, calendarsFile
+	t.Cleanup(func() { cfgPath, calendarsPath = oldConfigPath, oldCalendarsPath })
 
 	args := make([]string, 0, len(omarchyJSONFields)*2+3)
 	for _, field := range omarchyJSONFields {
@@ -92,31 +88,23 @@ longdateformat = %Y-%m-%d
 	}
 }
 
-func TestPrintFormatsUsesKhalLocaleFormats(t *testing.T) {
+func TestPrintFormatsUsesGoLocaleLayouts(t *testing.T) {
 	root := t.TempDir()
-	calendarPath := filepath.Join(root, "personal")
-	if err := os.Mkdir(calendarPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	configPath := filepath.Join(root, "config")
-	body := `[calendars]
-[[personal]]
-path = ` + calendarPath + `
 
-[locale]
-longdatetimeformat = %Y-%m-%d %I:%M %p
-datetimeformat = %Y-%m-%d %H:%M
-longdateformat = %Y-%m-%d
-dateformat = %d/%m/%Y
-timeformat = %I:%M %p
+	configPath := filepath.Join(root, "config.toml")
+	body := `[locale]
+long_date_time_format = "2006-01-02 03:04 PM"
+date_time_format = "2006-01-02 15:04"
+long_date_format = "2006-01-02"
+date_format = "02/01/2006"
+time_format = "03:04 PM"
 `
 	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	oldConfigPath := cfgPath
-	cfgPath = configPath
-	t.Cleanup(func() { cfgPath = oldConfigPath })
+	oldConfigPath, oldCalendarsPath := cfgPath, calendarsPath
+	cfgPath, calendarsPath = configPath, filepath.Join(root, "missing-calendars.toml")
+	t.Cleanup(func() { cfgPath, calendarsPath = oldConfigPath, oldCalendarsPath })
 	command := newPrintFormatsCommand()
 	var stdout bytes.Buffer
 	command.SetOut(&stdout)

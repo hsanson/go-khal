@@ -135,7 +135,7 @@ func importCalendar(ds calendar.Dataset, requested string) (calendar.Calendar, e
 	if requested != "" {
 		var matches []calendar.Calendar
 		for _, cal := range ds.Calendars {
-			if cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly {
+			if cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly || !cal.Supports("events") {
 				continue
 			}
 			aliases := []string{
@@ -163,7 +163,7 @@ func importCalendar(ds calendar.Dataset, requested string) (calendar.Calendar, e
 		}
 	}
 	for _, cal := range ds.Calendars {
-		if cal.Source != calendar.SpecialSourceBirthdays && !cal.ReadOnly {
+		if cal.Source != calendar.SpecialSourceBirthdays && !cal.ReadOnly && cal.Supports("events") {
 			return cal, nil
 		}
 	}

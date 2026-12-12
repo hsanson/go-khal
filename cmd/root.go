@@ -10,14 +10,21 @@ import (
 )
 
 var (
-	cfgPath string
-	version = "devel"
+	cfgPath       string
+	calendarsPath string
+	khalPath      string
+	version       = "devel"
 )
 
 var rootCmd = &cobra.Command{
 	Use:   "go-khal",
 	Short: "Terminal calendar and todo manager for vdirsyncer data",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if cfgPath == config.DefaultPath() {
+			if err := config.EnsureApp(cfgPath); err != nil {
+				return err
+			}
+		}
 		return runTUI()
 	},
 }
@@ -31,6 +38,8 @@ func Execute() {
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgPath, "config", config.DefaultPath(), "path to config file")
+	rootCmd.PersistentFlags().StringVar(&calendarsPath, "calendars", config.DefaultCalendarsPath(), "path to shared calendars file")
+	rootCmd.PersistentFlags().StringVar(&khalPath, "khal-config", defaultKhalConfigPath(), "path to khal output config")
 	rootCmd.AddCommand(newVersionCommand())
 	rootCmd.AddCommand(newTUICommand())
 	rootCmd.AddCommand(newAgendaCommand())

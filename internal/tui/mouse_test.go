@@ -563,7 +563,7 @@ func TestDeleteActionConfirmsAndDeletesTask(t *testing.T) {
 	if err := os.MkdirAll(calDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Sources: []config.Source{{Path: calDir, Type: "calendar"}}}
+	cfg := &config.Config{Sources: []config.Source{{Path: calDir, Types: []string{"events", "tasks"}}}}
 	store := calendar.NewStore(cfg)
 	todo := calendar.Todo{UID: "delete-from-form", Summary: "Delete me"}
 	if err := store.CreateTodo("src", "cal", todo); err != nil {

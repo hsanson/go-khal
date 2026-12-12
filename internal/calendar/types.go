@@ -116,6 +116,19 @@ type Calendar struct {
 	Color       string
 	Hidden      bool
 	ReadOnly    bool
+	Types       []string
+}
+
+func (c Calendar) Supports(kind string) bool {
+	if len(c.Types) == 0 {
+		return true
+	}
+	for _, supported := range c.Types {
+		if supported == kind {
+			return true
+		}
+	}
+	return false
 }
 
 type TodoUpdate struct {

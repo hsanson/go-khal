@@ -15,7 +15,7 @@ func TestImportEventsBatchAddsAndUpdatesWithoutInput(t *testing.T) {
 	if err := os.MkdirAll(calDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	store := calendar.NewStore(&config.Config{Sources: []config.Source{{Path: calDir, Type: "calendar"}}})
+	store := calendar.NewStore(&config.Config{Sources: []config.Source{{Path: calDir, Types: []string{"events", "tasks"}}}})
 	ds, err := store.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -61,8 +61,8 @@ func TestImportEventsBatchUsesSelectedCalendar(t *testing.T) {
 		}
 	}
 	store := calendar.NewStore(&config.Config{Sources: []config.Source{
-		{Path: personalDir, Type: "calendar", DisplayName: "Personal"},
-		{Path: workDir, Type: "calendar", DisplayName: "Work Calendar"},
+		{Path: personalDir, Types: []string{"events", "tasks"}, DisplayName: "Personal"},
+		{Path: workDir, Types: []string{"events", "tasks"}, DisplayName: "Work Calendar"},
 	}})
 	ds, err := store.Load()
 	if err != nil {
@@ -80,5 +80,22 @@ func TestImportEventsBatchUsesSelectedCalendar(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(personalDir, "work@example.test.ics")); !os.IsNotExist(err) {
 		t.Fatalf("event unexpectedly imported into default calendar: %v", err)
+	}
+}
+
+func TestImportCalendarSkipsTasksOnlyAndReadOnly(t *testing.T) {
+	ds := calendar.Dataset{Calendars: []calendar.Calendar{
+		{Source: "src", Name: "tasks", Types: []string{"tasks"}},
+		{Source: "src", Name: "locked", Types: []string{"events"}, ReadOnly: true},
+		{Source: "src", Name: "events", Types: []string{"events"}},
+	}}
+	got, err := importCalendar(ds, "")
+	if err != nil || got.Name != "events" {
+		t.Fatalf("default import calendar = %+v, err=%v", got, err)
+	}
+	for _, invalid := range []string{"tasks", "locked"} {
+		if _, err := importCalendar(ds, invalid); err == nil {
+			t.Fatalf("import accepted %s calendar", invalid)
+		}
 	}
 }

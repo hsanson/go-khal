@@ -47,30 +47,28 @@ func newConfigAddSourceCommand() *cobra.Command {
 				return err
 			}
 			sourceType = strings.ToLower(strings.TrimSpace(sourceType))
-			if sourceType != "calendar" && sourceType != "addressbook" {
-				return fmt.Errorf("--type must be calendar or addressbook")
+			types, err := sourceTypes(sourceType)
+			if err != nil {
+				return err
 			}
-			cfg, err := config.LoadOrDefault(cfgPath)
+			cfg, err := config.LoadOrDefault(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
 			source := config.Source{
 				Name:        displayName,
 				Path:        absPath,
-				Type:        sourceType,
+				Types:       types,
 				DisplayName: displayName,
 				Color:       color,
 				Email:       email,
 				ReadOnly:    readOnly,
 			}
-			if source.Name == "" {
-				source.Name = filepath.Base(absPath)
-			}
 			if email != "" {
 				source.Addresses = []string{email}
 			}
-			upsertSource(cfg, source)
-			if err := config.Save(cfgPath, cfg); err != nil {
+			upsertSource(cfg, source, false)
+			if err := saveSourcesWithKhal(cfg); err != nil {
 				return err
 			}
 			fmt.Println("source added")
@@ -79,7 +77,7 @@ func newConfigAddSourceCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&path, "path", "", "absolute path to calendar/addressbook folder")
-	cmd.Flags().StringVar(&sourceType, "type", "calendar", "source type: calendar or addressbook")
+	cmd.Flags().StringVar(&sourceType, "type", "events", "source type: contacts, events, tasks, or comma-separated types")
 	cmd.Flags().StringVar(&displayName, "display-name", "", "override display name")
 	cmd.Flags().StringVar(&color, "color", "", "override color")
 	cmd.Flags().StringVar(&email, "email", "", "organizer email for calendar sources")
@@ -105,17 +103,20 @@ func newConfigFromVdirsyncerCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cfg, err := config.LoadOrDefault(cfgPath)
+			if len(sources) == 0 {
+				return fmt.Errorf("no local vdirsyncer sources discovered")
+			}
+			cfg, err := config.LoadOrDefault(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
 			for _, source := range sources {
-				upsertSource(cfg, source)
+				upsertSource(cfg, source, true)
 			}
-			if err := config.Save(cfgPath, cfg); err != nil {
+			if err := saveSourcesWithKhal(cfg); err != nil {
 				return err
 			}
-			fmt.Printf("wrote %d sources to %s\n", len(sources), cfgPath)
+			fmt.Printf("wrote %d sources to %s\n", len(sources), calendarsPath)
 			return nil
 		},
 	}
@@ -127,7 +128,7 @@ func newConfigListSourcesCommand() *cobra.Command {
 		Use:   "list-sources",
 		Short: "List configured sources",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
@@ -136,7 +137,7 @@ func newConfigListSourcesCommand() *cobra.Command {
 				return nil
 			}
 			for _, src := range cfg.Sources {
-				fmt.Printf("- %s\n  type: %s\n  path: %s\n", filepath.Base(src.Path), src.Type, src.Path)
+				fmt.Printf("- %s\n  type: %s\n  path: %s\n", filepath.Base(src.Path), strings.Join(src.Types, ", "), src.Path)
 				if src.DisplayName != "" {
 					fmt.Printf("  display: %s\n", src.DisplayName)
 				}
@@ -167,7 +168,7 @@ func newConfigListCalendarsCommand() *cobra.Command {
 		Use:   "list-calendars",
 		Short: "List configured calendars with visibility/color",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
@@ -225,7 +226,7 @@ func newConfigSetCalendarVisibilityCommand(mode string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(cfgPath, calendarsPath)
 			if err != nil {
 				return err
 			}
@@ -234,7 +235,7 @@ func newConfigSetCalendarVisibilityCommand(mode string) *cobra.Command {
 			if err := store.SetCalendarHidden(absPath, "", hidden); err != nil {
 				return err
 			}
-			if err := config.Save(cfgPath, cfg); err != nil {
+			if err := config.Save(cfgPath, calendarsPath, cfg); err != nil {
 				return err
 			}
 			fmt.Printf("calendar %s is now %s\n", absPath, map[bool]string{true: "hidden", false: "shown"}[hidden])
@@ -246,32 +247,84 @@ func newConfigSetCalendarVisibilityCommand(mode string) *cobra.Command {
 	return cmd
 }
 
-func upsertSource(cfg *config.Config, src config.Source) {
+func upsertSource(cfg *config.Config, src config.Source, discovered bool) {
 	for i := range cfg.Sources {
 		existing := &cfg.Sources[i]
 		if filepath.Clean(existing.Path) != filepath.Clean(src.Path) {
 			continue
 		}
-		existing.Type = src.Type
-		if src.Name != "" {
-			existing.Name = src.Name
+		if !discovered {
+			for _, typ := range src.Types {
+				if !existing.Supports(typ) {
+					existing.Types = append(existing.Types, typ)
+				}
+			}
 		}
-		if src.DisplayName != "" {
-			existing.DisplayName = src.DisplayName
-		}
-		if src.Color != "" {
-			existing.Color = src.Color
-		}
-		if src.Email != "" {
-			existing.Email = src.Email
-			existing.Addresses = append([]string(nil), src.Addresses...)
-		}
-		if src.ReadOnly {
-			existing.ReadOnly = true
+		if !discovered {
+			if src.Name != "" {
+				existing.Name = src.Name
+			}
+			if src.DisplayName != "" {
+				existing.DisplayName = src.DisplayName
+			}
+			if src.Color != "" {
+				existing.Color = src.Color
+			}
+			if src.Email != "" {
+				existing.Email = src.Email
+				existing.Addresses = append([]string(nil), src.Addresses...)
+			}
+			if src.ReadOnly {
+				existing.ReadOnly = true
+			}
+		} else {
+			if existing.DisplayName == "" {
+				existing.DisplayName = src.DisplayName
+			}
+			if existing.Color == "" {
+				existing.Color = src.Color
+			}
 		}
 		return
 	}
 	cfg.Sources = append(cfg.Sources, src)
+}
+
+func sourceTypes(raw string) ([]string, error) {
+	var types []string
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		switch item {
+		case "calendar":
+			item = "events"
+		case "addressbook":
+			item = "contacts"
+		}
+		if item != "contacts" && item != "events" && item != "tasks" {
+			return nil, fmt.Errorf("--type must contain contacts, events, or tasks")
+		}
+		types = append(types, item)
+	}
+	return types, nil
+}
+
+func saveSourcesWithKhal(cfg *config.Config) error {
+	data, err := config.RenderKhal(khalPath, cfg)
+	if err != nil {
+		return err
+	}
+	if err := config.Save(cfgPath, calendarsPath, cfg); err != nil {
+		return err
+	}
+	return config.WriteKhal(khalPath, data)
+}
+
+func defaultKhalConfigPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".config", "khal", "config")
+	}
+	return filepath.Join(home, ".config", "khal", "config")
 }
 
 func defaultVdirsyncerConfigPath() string {
@@ -294,7 +347,7 @@ func sourcesFromVdirsyncer(path string) ([]config.Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var out []config.Source
 	for _, storage := range storages {
 		if strings.ToLower(storage.Type) != "filesystem" || storage.Path == "" {
@@ -304,33 +357,40 @@ func sourcesFromVdirsyncer(path string) ([]config.Source, error) {
 		if err != nil {
 			continue
 		}
-		sourceType := sourceTypeFromFileExt(storage.FileExt)
-		if sourceType == "" {
-			sourceType = detectSourceType(root)
+		extension := strings.ToLower(strings.TrimSpace(storage.FileExt))
+		extensions := []string{extension}
+		if extension == "" {
+			extensions = []string{".ics", ".vcf"}
 		}
-		if sourceType == "" {
-			continue
-		}
-		for _, folder := range concreteVdirFolders(root, sourceType) {
-			if seen[folder] {
+		for _, ext := range extensions {
+			if ext != ".ics" && ext != ".vcf" {
 				continue
 			}
-			seen[folder] = true
-			metaDisplay, metaColor := readVdirMeta(folder)
-			out = append(out, config.Source{
-				Path:        folder,
-				Type:        sourceType,
-				DisplayName: metaDisplay,
-				Color:       metaColor,
-			})
+			for _, folder := range concreteVdirFolders(root, ext) {
+				if extension == "" && !folderHasExt(folder, ext) {
+					continue
+				}
+				types := []string{"contacts"}
+				if ext == ".ics" {
+					types = []string{"events", "tasks"}
+				}
+				if index, exists := seen[folder]; exists {
+					for _, typ := range types {
+						if !out[index].Supports(typ) {
+							out[index].Types = append(out[index].Types, typ)
+						}
+					}
+					continue
+				}
+				seen[folder] = len(out)
+				metaDisplay, metaColor := readVdirMeta(folder)
+				out = append(out, config.Source{
+					Path: folder, Types: types, DisplayName: metaDisplay, Color: metaColor,
+				})
+			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Type == out[j].Type {
-			return out[i].Path < out[j].Path
-		}
-		return out[i].Type < out[j].Type
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
 }
 
@@ -395,32 +455,7 @@ func parseVdirValue(raw string) string {
 	return strings.Trim(strings.TrimSpace(value), `"'`)
 }
 
-func sourceTypeFromFileExt(ext string) string {
-	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case ".ics":
-		return "calendar"
-	case ".vcf":
-		return "addressbook"
-	default:
-		return ""
-	}
-}
-
-func detectSourceType(path string) string {
-	if folderHasExt(path, ".ics") {
-		return "calendar"
-	}
-	if folderHasExt(path, ".vcf") {
-		return "addressbook"
-	}
-	return ""
-}
-
-func concreteVdirFolders(root, sourceType string) []string {
-	ext := ".ics"
-	if sourceType == "addressbook" {
-		ext = ".vcf"
-	}
+func concreteVdirFolders(root, ext string) []string {
 	if folderHasExt(root, ext) {
 		return []string{root}
 	}

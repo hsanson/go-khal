@@ -445,7 +445,7 @@ func TestMoveEventMovesFileToTargetCalendar(t *testing.T) {
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		t.Fatalf("mkdir target calendar: %v", err)
 	}
-	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Type: "calendar"})
+	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Types: []string{"events", "tasks"}})
 
 	start := time.Now().Truncate(time.Minute)
 	if err := store.CreateEvent("src", "cal", Event{
@@ -490,7 +490,7 @@ func TestMoveEventRemovesSourceFileWithOnlyTimezoneRemaining(t *testing.T) {
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		t.Fatalf("mkdir target calendar: %v", err)
 	}
-	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Type: "calendar"})
+	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Types: []string{"events", "tasks"}})
 
 	start := time.Now().Truncate(time.Minute)
 	path := filepath.Join(calDir, "move-event-timezone@example.test.ics")
@@ -531,7 +531,7 @@ func TestMoveTodoMovesFileToTargetCalendar(t *testing.T) {
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		t.Fatalf("mkdir target calendar: %v", err)
 	}
-	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Type: "calendar"})
+	store.config.Sources = append(store.config.Sources, config.Source{Path: targetDir, Types: []string{"events", "tasks"}})
 
 	if err := store.CreateTodo("src", "cal", Todo{
 		UID:     "move-todo@example.test",
@@ -935,7 +935,7 @@ func TestCalendarUserEmailFallsBackToEmailShapedDirectoryName(t *testing.T) {
 	if err := os.MkdirAll(calDir, 0o755); err != nil {
 		t.Fatalf("mkdir calendar: %v", err)
 	}
-	store := NewStore(&config.Config{Sources: []config.Source{{Path: calDir, Type: "calendar"}}})
+	store := NewStore(&config.Config{Sources: []config.Source{{Path: calDir, Types: []string{"events", "tasks"}}}})
 
 	if got := store.CalendarUserEmail(calDir, "user@example.test"); got != "user@example.test" {
 		t.Fatalf("calendar user email = %q, want user@example.test", got)
@@ -1026,7 +1026,7 @@ END:VEVENT
 `+later+`END:VCALENDAR
 `)
 	cfg := &config.Config{
-		Sources:                   []config.Source{{Path: calDir, Type: "calendar"}},
+		Sources:                   []config.Source{{Path: calDir, Types: []string{"events", "tasks"}}},
 		RecurrenceLookbackMonths:  1,
 		RecurrenceLookaheadMonths: 1,
 	}
@@ -1080,11 +1080,154 @@ func testStore(t *testing.T) (*Store, string, string) {
 	}
 	cfg := &config.Config{
 		Sources: []config.Source{{
-			Path: calDir,
-			Type: "calendar",
+			Path:  calDir,
+			Types: []string{"events", "tasks"},
 		}},
 		RecurrenceLookbackMonths:  1,
 		RecurrenceLookaheadMonths: 1,
 	}
 	return NewStore(cfg), root, calDir
+}
+
+func TestSourceCapabilitiesFilterContentAndWrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mixed.ics")
+	body := `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//go-khal test//EN
+BEGIN:VEVENT
+UID:event@example.test
+DTSTAMP:20261212T080000Z
+DTSTART:20261212T090000Z
+DTEND:20261212T100000Z
+SUMMARY:Meeting
+END:VEVENT
+BEGIN:VTODO
+UID:task@example.test
+DTSTAMP:20261212T080000Z
+SUMMARY:Task
+END:VTODO
+BEGIN:VFREEBUSY
+UID:free@example.test
+DTSTAMP:20261212T080000Z
+DTSTART:20261212T090000Z
+DTEND:20261212T100000Z
+END:VFREEBUSY
+END:VCALENDAR
+`
+	for _, tc := range []struct {
+		kind                  string
+		wantEvents, wantTodos int
+	}{
+		{"events", 1, 0},
+		{"tasks", 0, 1},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			writeICSFile(t, path, body)
+			store := NewStore(&config.Config{Sources: []config.Source{{Path: dir, Types: []string{tc.kind}}}})
+			ds, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.Events) != tc.wantEvents || len(ds.Todos) != tc.wantTodos {
+				t.Fatalf("loaded events=%d tasks=%d, want %d/%d", len(ds.Events), len(ds.Todos), tc.wantEvents, tc.wantTodos)
+			}
+			if tc.kind == "events" {
+				if err := store.CreateTodo(dir, filepath.Base(dir), Todo{UID: "forbidden"}); err == nil {
+					t.Fatal("created task in events-only collection")
+				}
+				if err := store.DeleteEvent(ds.Events[0], DeleteRecurringAll); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := store.CreateEvent(dir, filepath.Base(dir), Event{UID: "forbidden"}); err == nil {
+					t.Fatal("created event in tasks-only collection")
+				}
+				if err := store.DeleteTodo(ds.Todos[0].UID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("unsupported components lost: %v", err)
+			}
+			if !strings.Contains(string(raw), "BEGIN:VFREEBUSY") {
+				t.Fatalf("unsupported component lost after deleting supported item:\n%s", raw)
+			}
+		})
+	}
+}
+
+func TestReadOnlySourceRejectsWrites(t *testing.T) {
+	store, _, _ := testStore(t)
+	store.config.Sources[0].ReadOnly = true
+	if err := store.CreateTodo("src", "cal", Todo{UID: "task"}); err == nil {
+		t.Fatal("created task in readonly collection")
+	}
+	if err := store.CreateEvent("src", "cal", Event{UID: "event"}); err == nil {
+		t.Fatal("created event in readonly collection")
+	}
+}
+
+func TestCapabilitiesAndReadOnlyBlockMovesAndEdits(t *testing.T) {
+	store, root, calDir := testStore(t)
+	taskDir := filepath.Join(root, "tasks")
+	eventDir := filepath.Join(root, "events")
+	lockedDir := filepath.Join(root, "locked")
+	for _, dir := range []string{taskDir, eventDir, lockedDir} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.config.Sources = append(store.config.Sources,
+		config.Source{Path: taskDir, Types: []string{"tasks"}},
+		config.Source{Path: eventDir, Types: []string{"events"}},
+		config.Source{Path: lockedDir, Types: []string{"events", "tasks"}, ReadOnly: true},
+	)
+	start := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	if err := store.CreateEvent(calDir, "cal", Event{UID: "event-move", Start: start, End: start.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateTodo(calDir, "cal", Todo{UID: "task-move"}); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := store.FindEvent("event-move")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{taskDir, lockedDir} {
+		if err := store.MoveEvent(ev, invalid, filepath.Base(invalid)); err == nil {
+			t.Fatalf("moved event into %s", invalid)
+		}
+	}
+	for _, invalid := range []string{eventDir, lockedDir} {
+		if err := store.MoveTodo("task-move", invalid, filepath.Base(invalid)); err == nil {
+			t.Fatalf("moved task into %s", invalid)
+		}
+	}
+	store.config.Sources[0].ReadOnly = true
+	summary := "changed"
+	if err := store.UpdateEventScoped(ev, EventUpdate{Summary: &summary}, EditRecurringAll); err == nil {
+		t.Fatal("edited event in readonly calendar")
+	}
+	if err := store.UpdateTodo("task-move", TodoUpdate{Summary: &summary}); err == nil {
+		t.Fatal("edited task in readonly calendar")
+	}
+	if err := store.DeleteEvent(ev, DeleteRecurringAll); err == nil {
+		t.Fatal("deleted event in readonly calendar")
+	}
+	if err := store.DeleteTodo("task-move"); err == nil {
+		t.Fatal("deleted task in readonly calendar")
+	}
+	if err := store.MoveEvent(ev, eventDir, "events"); err == nil {
+		t.Fatal("moved event out of readonly calendar")
+	}
+	if err := store.MoveTodo("task-move", taskDir, "tasks"); err == nil {
+		t.Fatal("moved task out of readonly calendar")
+	}
+	for _, name := range []string{"event-move.ics", "task-move.ics"} {
+		if _, err := os.Stat(filepath.Join(calDir, name)); err != nil {
+			t.Fatalf("readonly source file %s changed: %v", name, err)
+		}
+	}
 }

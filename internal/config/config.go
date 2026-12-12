@@ -1,219 +1,265 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 type Source struct {
-	Name        string   `json:"-"`
-	Path        string   `json:"path"`
-	Type        string   `json:"type"`
-	DisplayName string   `json:"display_name,omitempty"`
-	Color       string   `json:"color,omitempty"`
-	Email       string   `json:"email,omitempty"`
-	Addresses   []string `json:"addresses,omitempty"`
-	Hidden      bool     `json:"hidden,omitempty"`
-	ReadOnly    bool     `json:"readonly,omitempty"`
-	Discovered  bool     `json:"-"`
+	Name        string
+	Path        string
+	Types       []string
+	DisplayName string
+	Color       string
+	Email       string
+	Addresses   []string
+	Hidden      bool
+	ReadOnly    bool
+	Discovered  bool
+}
+
+func (s Source) Supports(kind string) bool {
+	for _, typ := range s.Types {
+		if typ == kind {
+			return true
+		}
+	}
+	return false
 }
 
 type Config struct {
-	Sources                   []Source `json:"sources"`
-	DefaultView               string   `json:"default_view,omitempty"`
-	WeekStartsOn              string   `json:"week_starts_on,omitempty"`
-	TimeFormat                string   `json:"time_format,omitempty"`
-	DateFormat                string   `json:"-"`
-	LongDateFormat            string   `json:"-"`
-	DateTimeFormat            string   `json:"-"`
-	LongDateTimeFormat        string   `json:"-"`
-	SidebarWidth              int      `json:"sidebar_width,omitempty"`
-	MinimapStartTime          string   `json:"minimap_start_time,omitempty"`
-	MinimapEndTime            string   `json:"minimap_end_time,omitempty"`
-	RecurrenceLookbackMonths  int      `json:"recurrence_lookback_months,omitempty"`
-	RecurrenceLookaheadMonths int      `json:"recurrence_lookahead_months,omitempty"`
+	Sources                   []Source
+	DefaultView               string
+	WeekStartsOn              string
+	TimeFormat                string
+	DateFormat                string
+	LongDateFormat            string
+	DateTimeFormat            string
+	LongDateTimeFormat        string
+	SidebarWidth              int
+	MinimapStartTime          string
+	MinimapEndTime            string
+	RecurrenceLookbackMonths  int
+	RecurrenceLookaheadMonths int
 
-	hiddenCalendarPaths []string
-	document            *khalDocument
-	original            *Config
+	originalSources []Source
+	originalApp     appFile
+	appExists       bool
+	sharedExists    bool
 }
 
-func DefaultPath() string {
-	configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
-	if configHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return filepath.Join("khal", "config")
-		}
-		configHome = filepath.Join(home, ".config")
+type appFile struct {
+	Locale struct {
+		WeekStartsOn       string `toml:"week_starts_on"`
+		TimeFormat         string `toml:"time_format"`
+		DateFormat         string `toml:"date_format"`
+		LongDateFormat     string `toml:"long_date_format"`
+		DateTimeFormat     string `toml:"date_time_format"`
+		LongDateTimeFormat string `toml:"long_date_time_format"`
+	} `toml:"locale"`
+	UI struct {
+		DefaultView               string   `toml:"default_view"`
+		SidebarWidth              int      `toml:"sidebar_width"`
+		MinimapStartTime          string   `toml:"minimap_start_time"`
+		MinimapEndTime            string   `toml:"minimap_end_time"`
+		RecurrenceLookbackMonths  int      `toml:"recurrence_lookback_months"`
+		RecurrenceLookaheadMonths int      `toml:"recurrence_lookahead_months"`
+		HiddenCalendarPaths       []string `toml:"hidden_calendar_paths"`
+	} `toml:"ui"`
+}
+
+type sharedFile struct {
+	Calendars []struct {
+		Name      string      `toml:"name"`
+		Path      string      `toml:"path"`
+		Type      interface{} `toml:"type"`
+		Color     string      `toml:"color"`
+		Addresses []string    `toml:"addresses"`
+		ReadOnly  bool        `toml:"readonly"`
+	} `toml:"calendars"`
+}
+
+func configHome() string {
+	if home := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); home != "" {
+		return home
 	}
-	return filepath.Join(configHome, "khal", "config")
-}
-
-func LegacyJSONPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return ".go-khal.json"
+		return ".config"
 	}
-	return filepath.Join(home, ".config", "go-khal", "config.json")
+	return filepath.Join(home, ".config")
 }
+
+func DefaultPath() string          { return filepath.Join(configHome(), "go-khal", "config.toml") }
+func DefaultCalendarsPath() string { return filepath.Join(configHome(), "go-khal", "calendars.toml") }
 
 func defaultConfig() *Config {
 	return &Config{
-		DefaultView:               "agenda",
-		WeekStartsOn:              "monday",
-		TimeFormat:                "15:04",
-		DateFormat:                "2006-01-02",
-		LongDateFormat:            "2006-01-02",
-		DateTimeFormat:            "2006-01-02 15:04",
-		LongDateTimeFormat:        "2006-01-02 15:04",
-		SidebarWidth:              30,
-		MinimapStartTime:          "08:00",
-		MinimapEndTime:            "18:00",
-		RecurrenceLookbackMonths:  12,
-		RecurrenceLookaheadMonths: 24,
+		DefaultView: "agenda", WeekStartsOn: "monday", TimeFormat: "15:04",
+		DateFormat: "2006-01-02", LongDateFormat: "2006-01-02",
+		DateTimeFormat: "2006-01-02 15:04", LongDateTimeFormat: "2006-01-02 15:04",
+		SidebarWidth: 30, MinimapStartTime: "08:00", MinimapEndTime: "18:00",
+		RecurrenceLookbackMonths: 12, RecurrenceLookaheadMonths: 24,
 	}
 }
 
-func Default() *Config {
-	return defaultConfig()
+func Default() *Config { return defaultConfig() }
+
+func Load(appPath, calendarsPath string) (*Config, error) {
+	return load(appPath, calendarsPath, true)
 }
 
-func Load(path string) (*Config, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) && filepath.Clean(path) == filepath.Clean(DefaultPath()) {
-		legacyPath := LegacyJSONPath()
-		b, err = os.ReadFile(legacyPath)
-		if err == nil {
-			cfg, loadErr := loadJSON(b)
-			if loadErr != nil {
-				return nil, fmt.Errorf("parse deprecated config %s: %w", legacyPath, loadErr)
-			}
-			return cfg, nil
-		}
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf(
-			"no configuration found; add a calendar with `go-khal config add-source` or import vdirsyncer calendars with `go-khal config from-vdirsyncer`: %w",
-			os.ErrNotExist,
-		)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
-	}
-
-	if strings.HasSuffix(strings.ToLower(path), ".json") || strings.HasPrefix(strings.TrimSpace(string(b)), "{") {
-		cfg, err := loadJSON(b)
-		if err != nil {
-			return nil, fmt.Errorf("parse config: %w", err)
-		}
-		return cfg, nil
-	}
-	cfg, err := loadKhalConfig(b)
-	if err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	return cfg, nil
-}
-
-func LoadOrDefault(path string) (*Config, error) {
-	cfg, err := Load(path)
-	if err == nil {
-		return cfg, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return defaultConfig(), nil
-}
-
-func loadJSON(b []byte) (*Config, error) {
+func load(appPath, calendarsPath string, createApp bool) (*Config, error) {
 	cfg := defaultConfig()
-	if err := json.Unmarshal(b, cfg); err != nil {
-		return nil, err
+	if createApp && filepath.Clean(appPath) == filepath.Clean(DefaultPath()) {
+		if err := EnsureApp(appPath); err != nil {
+			return nil, err
+		}
+	}
+	var app appFile
+	if _, err := toml.DecodeFile(appPath, &app); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read app config %s: %w", appPath, err)
+		}
+	} else {
+		cfg.appExists = true
+	}
+	cfg.applyApp(app)
+	var shared sharedFile
+	if _, err := toml.DecodeFile(calendarsPath, &shared); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read calendars %s: %w", calendarsPath, err)
+		}
+	} else {
+		cfg.sharedExists = true
+	}
+	seen := make(map[string]bool, len(shared.Calendars))
+	for i, entry := range shared.Calendars {
+		clean := filepath.Clean(entry.Path)
+		if seen[clean] {
+			return nil, fmt.Errorf("calendar %d: duplicate path %s", i+1, clean)
+		}
+		seen[clean] = true
+		source := Source{Name: entry.Name, Path: entry.Path, DisplayName: entry.Name,
+			Color: entry.Color, Addresses: entry.Addresses, ReadOnly: entry.ReadOnly}
+		switch types := entry.Type.(type) {
+		case string:
+			source.Types = []string{types}
+		case []interface{}:
+			for _, value := range types {
+				typ, ok := value.(string)
+				if !ok {
+					return nil, fmt.Errorf("calendar %d type must contain strings", i+1)
+				}
+				source.Types = append(source.Types, typ)
+			}
+		default:
+			return nil, fmt.Errorf("calendar %d type must be a string or array of strings", i+1)
+		}
+		cfg.Sources = append(cfg.Sources, source)
 	}
 	if err := normalize(cfg); err != nil {
 		return nil, err
 	}
+	cfg.originalSources = cloneSources(cfg.Sources)
+	for i := range cfg.Sources {
+		for _, path := range app.UI.HiddenCalendarPaths {
+			if cfg.Sources[i].Path == filepath.Clean(path) {
+				cfg.Sources[i].Hidden = true
+			}
+		}
+	}
+	cfg.originalApp = cfg.appValue()
 	return cfg, nil
 }
 
+func LoadOrDefault(appPath, calendarsPath string) (*Config, error) {
+	return load(appPath, calendarsPath, false)
+}
+
+func (cfg *Config) applyApp(app appFile) {
+	if app.Locale.WeekStartsOn != "" {
+		cfg.WeekStartsOn = app.Locale.WeekStartsOn
+	}
+	if app.Locale.TimeFormat != "" {
+		cfg.TimeFormat = app.Locale.TimeFormat
+	}
+	if app.Locale.DateFormat != "" {
+		cfg.DateFormat = app.Locale.DateFormat
+	}
+	if app.Locale.LongDateFormat != "" {
+		cfg.LongDateFormat = app.Locale.LongDateFormat
+	}
+	if app.Locale.DateTimeFormat != "" {
+		cfg.DateTimeFormat = app.Locale.DateTimeFormat
+	}
+	if app.Locale.LongDateTimeFormat != "" {
+		cfg.LongDateTimeFormat = app.Locale.LongDateTimeFormat
+	}
+	if app.UI.DefaultView != "" {
+		cfg.DefaultView = app.UI.DefaultView
+	}
+	if app.UI.SidebarWidth > 0 {
+		cfg.SidebarWidth = app.UI.SidebarWidth
+	}
+	if app.UI.MinimapStartTime != "" {
+		cfg.MinimapStartTime = app.UI.MinimapStartTime
+	}
+	if app.UI.MinimapEndTime != "" {
+		cfg.MinimapEndTime = app.UI.MinimapEndTime
+	}
+	if app.UI.RecurrenceLookbackMonths > 0 {
+		cfg.RecurrenceLookbackMonths = app.UI.RecurrenceLookbackMonths
+	}
+	if app.UI.RecurrenceLookaheadMonths > 0 {
+		cfg.RecurrenceLookaheadMonths = app.UI.RecurrenceLookaheadMonths
+	}
+}
+
 func normalize(cfg *Config) error {
-	defaults := defaultConfig()
-	if cfg.DefaultView == "" {
-		cfg.DefaultView = defaults.DefaultView
-	}
-	if cfg.TimeFormat == "" {
-		cfg.TimeFormat = defaults.TimeFormat
-	}
-	if cfg.DateFormat == "" {
-		cfg.DateFormat = defaults.DateFormat
-	}
-	if cfg.LongDateFormat == "" {
-		cfg.LongDateFormat = defaults.LongDateFormat
-	}
-	if cfg.DateTimeFormat == "" {
-		cfg.DateTimeFormat = defaults.DateTimeFormat
-	}
-	if cfg.LongDateTimeFormat == "" {
-		cfg.LongDateTimeFormat = defaults.LongDateTimeFormat
-	}
-	if cfg.WeekStartsOn == "" {
-		cfg.WeekStartsOn = defaults.WeekStartsOn
-	}
-	if cfg.SidebarWidth <= 0 {
-		cfg.SidebarWidth = defaults.SidebarWidth
-	}
-	if cfg.MinimapStartTime == "" {
-		cfg.MinimapStartTime = defaults.MinimapStartTime
-	}
-	if cfg.MinimapEndTime == "" {
-		cfg.MinimapEndTime = defaults.MinimapEndTime
-	}
-	startHour, err := minimapHour(cfg.MinimapStartTime)
+	start, err := minimapHour(cfg.MinimapStartTime)
 	if err != nil {
 		return fmt.Errorf("minimap_start_time: %w", err)
 	}
-	endHour, err := minimapHour(cfg.MinimapEndTime)
+	end, err := minimapHour(cfg.MinimapEndTime)
 	if err != nil {
 		return fmt.Errorf("minimap_end_time: %w", err)
 	}
-	if endHour < startHour {
+	if end < start {
 		return errors.New("minimap_end_time must not be before minimap_start_time")
-	}
-	if cfg.RecurrenceLookbackMonths <= 0 {
-		cfg.RecurrenceLookbackMonths = defaults.RecurrenceLookbackMonths
-	}
-	if cfg.RecurrenceLookaheadMonths <= 0 {
-		cfg.RecurrenceLookaheadMonths = defaults.RecurrenceLookaheadMonths
-	}
-	if cfg.RecurrenceLookbackMonths > 120 {
-		cfg.RecurrenceLookbackMonths = 120
-	}
-	if cfg.RecurrenceLookaheadMonths > 120 {
-		cfg.RecurrenceLookaheadMonths = 120
 	}
 	for i := range cfg.Sources {
 		src := &cfg.Sources[i]
-		src.Path = strings.TrimSpace(src.Path)
-		if src.Path == "" {
-			return fmt.Errorf("source %d path is required", i+1)
-		}
 		if !filepath.IsAbs(src.Path) {
 			return fmt.Errorf("source %d path must be absolute: %s", i+1, src.Path)
 		}
 		src.Path = filepath.Clean(src.Path)
-		src.Type = strings.ToLower(strings.TrimSpace(src.Type))
-		if src.Type != "calendar" && src.Type != "addressbook" {
-			return fmt.Errorf("source %d type must be calendar or addressbook", i+1)
+		if len(src.Types) == 0 {
+			return fmt.Errorf("source %d type is required", i+1)
 		}
-		if len(src.Addresses) == 0 && strings.TrimSpace(src.Email) != "" {
-			src.Addresses = []string{strings.TrimSpace(src.Email)}
+		seen := make(map[string]bool, len(src.Types))
+		var types []string
+		for _, typ := range src.Types {
+			typ = strings.ToLower(strings.TrimSpace(typ))
+			if typ != "contacts" && typ != "events" && typ != "tasks" {
+				return fmt.Errorf("source %d unsupported type %q", i+1, typ)
+			}
+			if !seen[typ] {
+				types = append(types, typ)
+				seen[typ] = true
+			}
+		}
+		src.Types = types
+		if len(src.Addresses) == 0 && src.Email != "" {
+			src.Addresses = []string{src.Email}
 		}
 		if src.Email == "" && len(src.Addresses) > 0 {
 			src.Email = src.Addresses[0]
@@ -222,22 +268,126 @@ func normalize(cfg *Config) error {
 	return nil
 }
 
-func Save(path string, cfg *Config) error {
+func cloneSources(sources []Source) []Source {
+	out := make([]Source, len(sources))
+	copy(out, sources)
+	for i := range out {
+		out[i].Types = append([]string(nil), sources[i].Types...)
+		out[i].Addresses = append([]string(nil), sources[i].Addresses...)
+	}
+	return out
+}
+
+func (cfg *Config) appValue() appFile {
+	var app appFile
+	app.Locale.WeekStartsOn = cfg.WeekStartsOn
+	app.Locale.TimeFormat = cfg.TimeFormat
+	app.Locale.DateFormat = cfg.DateFormat
+	app.Locale.LongDateFormat = cfg.LongDateFormat
+	app.Locale.DateTimeFormat = cfg.DateTimeFormat
+	app.Locale.LongDateTimeFormat = cfg.LongDateTimeFormat
+	app.UI.DefaultView = cfg.DefaultView
+	app.UI.SidebarWidth = cfg.SidebarWidth
+	app.UI.MinimapStartTime = cfg.MinimapStartTime
+	app.UI.MinimapEndTime = cfg.MinimapEndTime
+	app.UI.RecurrenceLookbackMonths = cfg.RecurrenceLookbackMonths
+	app.UI.RecurrenceLookaheadMonths = cfg.RecurrenceLookaheadMonths
+	for _, src := range cfg.Sources {
+		if src.Hidden {
+			app.UI.HiddenCalendarPaths = append(app.UI.HiddenCalendarPaths, src.Path)
+		}
+	}
+	sort.Strings(app.UI.HiddenCalendarPaths)
+	return app
+}
+
+func Save(appPath, calendarsPath string, cfg *Config) error {
 	if cfg == nil {
 		return errors.New("nil config")
 	}
-	if strings.HasSuffix(strings.ToLower(path), ".json") {
-		b, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			return fmt.Errorf("encode config: %w", err)
-		}
-		return writeFileAtomic(path, append(b, '\n'))
-	}
-	b, err := encodeKhalConfig(cfg)
-	if err != nil {
+	if err := normalize(cfg); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, b)
+	app := cfg.appValue()
+	changedSources := cloneSources(cfg.Sources)
+	for i := range changedSources {
+		changedSources[i].Hidden = false
+	}
+	originalSources := cloneSources(cfg.originalSources)
+	for i := range originalSources {
+		originalSources[i].Hidden = false
+	}
+	if !reflect.DeepEqual(changedSources, originalSources) {
+		var text strings.Builder
+		for _, src := range cfg.Sources {
+			fmt.Fprintln(&text, "[[calendars]]")
+			fmt.Fprintf(&text, "path = %q\n", src.Path)
+			if name := src.DisplayName; name != "" {
+				fmt.Fprintf(&text, "name = %q\n", name)
+			} else if src.Name != "" {
+				fmt.Fprintf(&text, "name = %q\n", src.Name)
+			}
+			if len(src.Types) == 1 {
+				fmt.Fprintf(&text, "type = %q\n", src.Types[0])
+			} else {
+				fmt.Fprint(&text, "type = [")
+				for i, typ := range src.Types {
+					if i > 0 {
+						fmt.Fprint(&text, ", ")
+					}
+					fmt.Fprintf(&text, "%q", typ)
+				}
+				fmt.Fprintln(&text, "]")
+			}
+			if src.Color != "" {
+				fmt.Fprintf(&text, "color = %q\n", src.Color)
+			}
+			if len(src.Addresses) > 0 {
+				fmt.Fprint(&text, "addresses = [")
+				for i, address := range src.Addresses {
+					if i > 0 {
+						fmt.Fprint(&text, ", ")
+					}
+					fmt.Fprintf(&text, "%q", address)
+				}
+				fmt.Fprintln(&text, "]")
+			}
+			if src.ReadOnly {
+				fmt.Fprintln(&text, "readonly = true")
+			}
+			fmt.Fprintln(&text)
+		}
+		if err := writeFileAtomic(calendarsPath, []byte(text.String())); err != nil {
+			return err
+		}
+		cfg.originalSources = cloneSources(cfg.Sources)
+		cfg.sharedExists = true
+	}
+	if !cfg.appExists || !reflect.DeepEqual(app, cfg.originalApp) {
+		var text strings.Builder
+		if err := toml.NewEncoder(&text).Encode(app); err != nil {
+			return fmt.Errorf("encode app config: %w", err)
+		}
+		if err := writeFileAtomic(appPath, []byte(text.String())); err != nil {
+			return err
+		}
+		cfg.originalApp = app
+		cfg.appExists = true
+	}
+	return nil
+}
+
+func EnsureApp(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var text strings.Builder
+	if err := toml.NewEncoder(&text).Encode(defaultConfig().appValue()); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, []byte(text.String()))
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -252,19 +402,16 @@ func writeFileAtomic(path string, data []byte) error {
 	defer func() { _ = os.Remove(name) }()
 	if err := file.Chmod(0o644); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("set config permissions: %w", err)
+		return err
 	}
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("write temporary config: %w", err)
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temporary config: %w", err)
+		return err
 	}
-	if err := os.Rename(name, path); err != nil {
-		return fmt.Errorf("replace config: %w", err)
-	}
-	return nil
+	return os.Rename(name, path)
 }
 
 func (c *Config) WeekStart() time.Weekday {

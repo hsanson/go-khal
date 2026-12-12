@@ -1885,14 +1885,13 @@ func (m Model) calendarOptionLabels() map[string]string {
 	return labels
 }
 
-func (m Model) cycleCalendarKey(current string, delta int) string {
+func (m Model) cycleCalendarKey(current string, delta int, kind string) string {
 	first := ""
 	last := ""
 	previous := ""
 	useNext := false
 	for _, key := range m.calendarOrder {
-		cal := m.calendarByKey(key)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays {
+		if !calendarEditable(m.calendarByKey(key), kind) {
 			continue
 		}
 		if first == "" {
@@ -1951,7 +1950,7 @@ func (m *Model) cycleEventEditorValue(delta int) {
 	}
 	switch editorRowKey(rows[s.cursor]) {
 	case "calendar":
-		s.calendarKey = m.cycleCalendarKey(s.calendarKey, delta)
+		s.calendarKey = m.cycleCalendarKey(s.calendarKey, delta, "events")
 	case "rsvp":
 		s.rsvp = cycleEditorChoice(s.rsvp, eventRSVPChoices[:], delta)
 	case "availability":
@@ -2004,7 +2003,7 @@ func (m *Model) cycleTodoEditorValue(delta int) {
 	}
 	switch editorRowKey(rows[s.cursor]) {
 	case "calendar":
-		s.calendarKey = m.cycleCalendarKey(s.calendarKey, delta)
+		s.calendarKey = m.cycleCalendarKey(s.calendarKey, delta, "tasks")
 	case "completed":
 		s.completed = !s.completed
 	case "priority":
@@ -3956,25 +3955,13 @@ func (m *Model) openEventFormNew() {
 func (m *Model) openEventFormNewAt(start, end time.Time, allDay bool) {
 	defaultKey := ""
 	for _, k := range m.calendarOrder {
-		if !m.calendarVisibility[k] {
-			continue
-		}
-		cal := m.calendarByKey(k)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays {
-			continue
-		}
-		defaultKey = k
-		break
-	}
-	if defaultKey == "" {
-		for _, k := range m.calendarOrder {
-			cal := m.calendarByKey(k)
-			if cal == nil || cal.Source == calendar.SpecialSourceBirthdays {
-				continue
-			}
+		if m.calendarVisibility[k] && calendarEditable(m.calendarByKey(k), "events") {
 			defaultKey = k
 			break
 		}
+	}
+	if defaultKey == "" {
+		defaultKey = m.firstWritableCalendarKey("events")
 	}
 	m.eventForm = m.newEventFormState("create", "", calendar.Event{
 		Start:    start,
@@ -3993,7 +3980,7 @@ func (m *Model) openTodoFormEditSelected() bool {
 		return false
 	}
 	it := items[m.eventCursor]
-	if it.Todo == nil || it.IsFree {
+	if it.Todo == nil || it.IsFree || !m.itemCalendarEditable(it.Todo.Source, it.Todo.Calendar, "tasks") {
 		return false
 	}
 	td := *it.Todo
@@ -4004,7 +3991,7 @@ func (m *Model) openTodoFormEditSelected() bool {
 }
 
 func (m *Model) openTodoFormNew() {
-	defaultKey := m.firstWritableCalendarKey()
+	defaultKey := m.firstWritableCalendarKey("tasks")
 	due := m.defaultCreationStart()
 	td := calendar.Todo{
 		Summary:  "",
@@ -4019,7 +4006,7 @@ func (m *Model) openTodoFormNew() {
 }
 
 func (m *Model) openTodoFormNewWith(td calendar.Todo) {
-	defaultKey := m.firstWritableCalendarKey()
+	defaultKey := m.firstWritableCalendarKey("tasks")
 	if strings.TrimSpace(td.Source) == "" || strings.TrimSpace(td.Calendar) == "" {
 		parts := splitCalendarKey(defaultKey)
 		td.Source = parts.source
@@ -4100,7 +4087,7 @@ func (m *Model) openEventFormEditSelected() bool {
 }
 
 func (m *Model) openEventFormEdit(event *calendar.Event) bool {
-	if event == nil || event.Source == calendar.SpecialSourceBirthdays {
+	if event == nil || !m.itemCalendarEditable(event.Source, event.Calendar, "events") {
 		return false
 	}
 	m.eventForm = m.newEventFormState("edit", event.UID, *event)
@@ -4128,7 +4115,7 @@ func (m *Model) initCurrentEventForm() tea.Cmd {
 func (m *Model) newTodoFormState(mode, targetUID string, td calendar.Todo) *todoFormState {
 	key := calendarKey(td.Source, td.Calendar)
 	if strings.TrimSpace(td.Source) == "" || strings.TrimSpace(td.Calendar) == "" {
-		key = m.firstWritableCalendarKey()
+		key = m.firstWritableCalendarKey("tasks")
 	}
 	startDate := ""
 	startTime := ""
@@ -4174,7 +4161,7 @@ func (m *Model) buildTodoForm(s *todoFormState) *huh.Form {
 	labels := m.calendarOptionLabels()
 	for _, key := range m.calendarOrder {
 		cal := m.calendarByKey(key)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly {
+		if !calendarEditable(cal, "tasks") {
 			continue
 		}
 		calOptions = append(calOptions, huh.NewOption(labels[key], key))
@@ -4334,7 +4321,7 @@ func (m *Model) commitTodoForm() error {
 func (m *Model) newEventFormState(mode, targetUID string, ev calendar.Event) *eventFormState {
 	key := calendarKey(ev.Source, ev.Calendar)
 	if strings.TrimSpace(ev.Source) == "" || strings.TrimSpace(ev.Calendar) == "" {
-		key = m.firstWritableCalendarKey()
+		key = m.firstWritableCalendarKey("events")
 	}
 	timezone, timezoneLocal := eventFormTimezone(ev, mode)
 	displayLocation, err := time.LoadLocation(timezone)
@@ -4402,7 +4389,7 @@ func (m *Model) buildEventForm(s *eventFormState) *huh.Form {
 	labels := m.calendarOptionLabels()
 	for _, key := range m.calendarOrder {
 		cal := m.calendarByKey(key)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly {
+		if !calendarEditable(cal, "events") {
 			continue
 		}
 		calOptions = append(calOptions, huh.NewOption(labels[key], key))
@@ -4704,7 +4691,7 @@ func (m *Model) openDeleteConfirm(event *calendar.Event, todo *calendar.Todo, re
 	}
 	if event != nil {
 		ev := *event
-		if ev.Source == calendar.SpecialSourceBirthdays {
+		if !m.itemCalendarEditable(ev.Source, ev.Calendar, "events") {
 			return false
 		}
 		state.kind = "event"
@@ -4716,6 +4703,9 @@ func (m *Model) openDeleteConfirm(event *calendar.Event, todo *calendar.Todo, re
 		state.itemLabel = ev.Summary
 	} else if todo != nil {
 		td := *todo
+		if !m.itemCalendarEditable(td.Source, td.Calendar, "tasks") {
+			return false
+		}
 		state.kind = "task"
 		state.todo = &td
 		state.itemLabel = td.Summary
@@ -4805,15 +4795,18 @@ func splitCalendarKey(v string) calendarKeyParts {
 	return calendarKeyParts{source: parts[0], name: parts[1]}
 }
 
-func (m *Model) firstWritableCalendarKey() string {
+func (m *Model) firstWritableCalendarKey(kind string) string {
 	for _, key := range m.calendarOrder {
-		cal := m.calendarByKey(key)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly {
-			continue
+		if calendarEditable(m.calendarByKey(key), kind) {
+			return key
 		}
-		return key
 	}
 	return ""
+}
+
+func (m *Model) itemCalendarEditable(source, name, kind string) bool {
+	cal := m.calendarByKey(calendarKey(source, name))
+	return cal == nil || calendarEditable(cal, kind)
 }
 
 func parseEventFormTimes(s eventFormState) (time.Time, time.Time, error) {

@@ -111,12 +111,11 @@ func (p *choicePicker) render(styles Styles) (string, []mouseHit) {
 	return strings.Join(lines, "\n"), hits
 }
 
-func (m Model) calendarEditorChoices() []editorChoice {
+func (m Model) calendarEditorChoices(kind string) []editorChoice {
 	labels := m.calendarOptionLabels()
 	choices := make([]editorChoice, 0, len(m.calendarOrder))
 	for _, key := range m.calendarOrder {
-		cal := m.calendarByKey(key)
-		if cal == nil || cal.Source == calendar.SpecialSourceBirthdays || cal.ReadOnly {
+		if !calendarEditable(m.calendarByKey(key), kind) {
 			continue
 		}
 		choices = append(choices, editorChoice{labels[key], key})
@@ -127,6 +126,10 @@ func (m Model) calendarEditorChoices() []editorChoice {
 	return choices
 }
 
+func calendarEditable(cal *calendar.Calendar, kind string) bool {
+	return cal != nil && cal.Source != calendar.SpecialSourceBirthdays && !cal.ReadOnly && cal.Supports(kind)
+}
+
 func (m Model) newEventChoicePicker(key string) *choicePicker {
 	s := m.eventForm
 	if s == nil {
@@ -134,7 +137,7 @@ func (m Model) newEventChoicePicker(key string) *choicePicker {
 	}
 	switch key {
 	case "calendar":
-		return newSingleChoicePicker("Calendar", m.calendarEditorChoices(), s.calendarKey)
+		return newSingleChoicePicker("Calendar", m.calendarEditorChoices("events"), s.calendarKey)
 	case "rsvp":
 		return newSingleChoicePicker("RSVP", eventRSVPChoices[:], s.rsvp)
 	case "availability":
@@ -160,7 +163,7 @@ func (m Model) newTodoChoicePicker(key string) *choicePicker {
 	}
 	switch key {
 	case "calendar":
-		return newSingleChoicePicker("Calendar", m.calendarEditorChoices(), s.calendarKey)
+		return newSingleChoicePicker("Calendar", m.calendarEditorChoices("tasks"), s.calendarKey)
 	case "priority":
 		return newSingleChoicePicker("Priority", todoPriorityChoices[:], s.priorityLabel)
 	}

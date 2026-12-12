@@ -6,7 +6,7 @@ import (
 )
 
 func loadStore() (*config.Config, *calendar.Store, calendar.Dataset, error) {
-	cfg, err := config.Load(cfgPath)
+	cfg, err := config.Load(cfgPath, calendarsPath)
 	if err != nil {
 		return nil, nil, calendar.Dataset{}, err
 	}

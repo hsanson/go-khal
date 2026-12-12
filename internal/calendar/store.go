@@ -157,17 +157,16 @@ func (s *Store) Load() (Dataset, error) {
 		if src.Path == "" {
 			continue
 		}
-		switch strings.ToLower(strings.TrimSpace(src.Type)) {
-		case "calendar":
+		if src.Supports("events") || src.Supports("tasks") {
 			resolved := s.resolveCalendarSource(src)
 			out.Calendars = append(out.Calendars, resolved.calendar)
 			events, todos, err := s.loadCalendarFolder(resolved)
-			if err != nil {
-				continue
+			if err == nil {
+				out.Events = append(out.Events, events...)
+				out.Todos = append(out.Todos, todos...)
 			}
-			out.Events = append(out.Events, events...)
-			out.Todos = append(out.Todos, todos...)
-		case "addressbook":
+		}
+		if src.Supports("contacts") {
 			hasAddressBook = true
 			sourceName := sourceID(src)
 			events, err := s.loadAddressBook(src.Path, sourceName)
@@ -228,6 +227,7 @@ func (s *Store) resolveCalendarSource(src config.Source) calendarSource {
 			Path:        src.Path,
 			Email:       sourceUserEmail(src),
 			Addresses:   append([]string(nil), src.Addresses...),
+			Types:       append([]string(nil), src.Types...),
 			DisplayName: emptyDefault(src.DisplayName, emptyDefault(metaDisplay, name)),
 			Color:       emptyDefault(src.Color, metaColor),
 			Hidden:      src.Hidden,
@@ -304,11 +304,15 @@ func (s *Store) loadICSFile(src calendarSource, filePath string) ([]Event, []Tod
 		for _, child := range cal.Children {
 			switch child.Name {
 			case ical.CompEvent:
-				eventComponents = append(eventComponents, child)
+				if src.calendar.Supports("events") {
+					eventComponents = append(eventComponents, child)
+				}
 			case ical.CompToDo:
-				todo, ok := componentToTodo(child, src, filePath)
-				if ok {
-					allTodos = append(allTodos, todo)
+				if src.calendar.Supports("tasks") {
+					todo, ok := componentToTodo(child, src, filePath)
+					if ok {
+						allTodos = append(allTodos, todo)
+					}
 				}
 			}
 		}
@@ -1127,7 +1131,7 @@ func ordinal(n int) string {
 }
 
 func (s *Store) CreateTodo(sourceName, calendarName string, t Todo) error {
-	cal, _, err := s.findWritableCalendar(sourceName, calendarName)
+	cal, _, err := s.findWritableCalendar(sourceName, calendarName, "tasks")
 	if err != nil {
 		return err
 	}
@@ -1187,7 +1191,7 @@ func (s *Store) UpdateTodo(uid string, update TodoUpdate) error {
 	if err != nil {
 		return err
 	}
-	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar, "tasks"); err != nil {
 		return err
 	}
 
@@ -1277,10 +1281,10 @@ func (s *Store) MoveTodo(uid, sourceName, calendarName string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar, "tasks"); err != nil {
 		return err
 	}
-	target, _, err := s.findWritableCalendar(sourceName, calendarName)
+	target, _, err := s.findWritableCalendar(sourceName, calendarName, "tasks")
 	if err != nil {
 		return err
 	}
@@ -1368,7 +1372,7 @@ func (s *Store) Contacts() ([]Contact, error) {
 	seen := map[string]bool{}
 	var out []Contact
 	for _, src := range s.config.Sources {
-		if strings.ToLower(strings.TrimSpace(src.Type)) != "addressbook" {
+		if !src.Supports("contacts") {
 			continue
 		}
 		contacts, err := readContacts(src.Path)
@@ -1447,7 +1451,7 @@ func (s *Store) DeleteTodo(uid string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(todo.Source, todo.Calendar, "tasks"); err != nil {
 		return err
 	}
 	cal, err := readCalendarFile(todo.FilePath)
@@ -1482,7 +1486,7 @@ func (s *Store) DeleteEvent(ev Event, scope DeleteRecurringScope) error {
 	if ev.Source == SpecialSourceBirthdays {
 		return errors.New("birthday and anniversary events are generated from contacts")
 	}
-	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar, "events"); err != nil {
 		return err
 	}
 	if scope == "" {
@@ -1550,7 +1554,7 @@ func (s *Store) DeleteEvent(ev Event, scope DeleteRecurringScope) error {
 }
 
 func (s *Store) CreateEvent(sourceName, calendarName string, e Event) error {
-	cal, loc, err := s.findWritableCalendar(sourceName, calendarName)
+	cal, loc, err := s.findWritableCalendar(sourceName, calendarName, "events")
 	if err != nil {
 		return err
 	}
@@ -1632,7 +1636,7 @@ func (s *Store) UpdateEventScoped(ev Event, update EventUpdate, scope EditRecurr
 	if scope == "" {
 		scope = EditRecurringAll
 	}
-	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar, "events"); err != nil {
 		return err
 	}
 	if s.EventUserRole(ev) == EventUserRoleAttendee {
@@ -1869,14 +1873,14 @@ func (s *Store) MoveEvent(ev Event, sourceName, calendarName string) error {
 	if ev.UID == "" {
 		return errors.New("event uid is required")
 	}
-	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar); err != nil {
+	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar, "events"); err != nil {
 		return err
 	}
 	current, err := s.FindEvent(ev.UID)
 	if err != nil {
 		return err
 	}
-	target, _, err := s.findWritableCalendar(sourceName, calendarName)
+	target, _, err := s.findWritableCalendar(sourceName, calendarName, "events")
 	if err != nil {
 		return err
 	}
@@ -2719,11 +2723,7 @@ func moveCalendarComponents(sourcePath, targetDir, componentName, uid string) er
 
 func hasCalendarObjectComponents(children []*ical.Component) bool {
 	for _, child := range children {
-		if child == nil {
-			continue
-		}
-		switch child.Name {
-		case ical.CompEvent, ical.CompToDo, ical.CompJournal:
+		if child != nil && child.Name != ical.CompTimezone {
 			return true
 		}
 	}
@@ -2861,7 +2861,7 @@ func (s *Store) SetCalendarHidden(sourceName, calendarName string, hidden bool) 
 	}
 	for i := range s.config.Sources {
 		src := &s.config.Sources[i]
-		if strings.ToLower(strings.TrimSpace(src.Type)) != "calendar" {
+		if !src.Supports("events") && !src.Supports("tasks") {
 			continue
 		}
 		if sourceMatches(*src, sourceName, calendarName) {
@@ -2872,9 +2872,9 @@ func (s *Store) SetCalendarHidden(sourceName, calendarName string, hidden bool) 
 	return fmt.Errorf("calendar %s/%s not found", sourceName, calendarName)
 }
 
-func (s *Store) findWritableCalendar(sourceName, calendarName string) (Calendar, *time.Location, error) {
+func (s *Store) findWritableCalendar(sourceName, calendarName, kind string) (Calendar, *time.Location, error) {
 	for _, src := range s.config.Sources {
-		if strings.ToLower(strings.TrimSpace(src.Type)) != "calendar" {
+		if !src.Supports(kind) {
 			continue
 		}
 		if sourceName != "" && !sourceMatches(src, sourceName, calendarName) {
@@ -2889,15 +2889,15 @@ func (s *Store) findWritableCalendar(sourceName, calendarName string) (Calendar,
 		}
 		return resolved.calendar, time.Local, nil
 	}
-	return Calendar{}, nil, fmt.Errorf("calendar %s/%s not found", sourceName, calendarName)
+	return Calendar{}, nil, fmt.Errorf("calendar %s/%s does not support %s or was not found", sourceName, calendarName, kind)
 }
 
-func (s *Store) ensureCalendarWritable(sourceName, calendarName string) error {
+func (s *Store) ensureCalendarWritable(sourceName, calendarName, kind string) error {
 	if s == nil || s.config == nil {
 		return errors.New("missing config")
 	}
 	for _, src := range s.config.Sources {
-		if strings.ToLower(strings.TrimSpace(src.Type)) != "calendar" || !sourceMatches(src, sourceName, calendarName) {
+		if !src.Supports(kind) || !sourceMatches(src, sourceName, calendarName) {
 			continue
 		}
 		if src.ReadOnly {
@@ -2905,7 +2905,7 @@ func (s *Store) ensureCalendarWritable(sourceName, calendarName string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("calendar %s/%s not found", sourceName, calendarName)
+	return fmt.Errorf("calendar %s/%s does not support %s or was not found", sourceName, calendarName, kind)
 }
 
 func (s *Store) calendarUserEmail(sourceName, calendarName string) string {
@@ -2913,7 +2913,7 @@ func (s *Store) calendarUserEmail(sourceName, calendarName string) string {
 		return ""
 	}
 	for _, src := range s.config.Sources {
-		if strings.ToLower(strings.TrimSpace(src.Type)) != "calendar" {
+		if !src.Supports("events") && !src.Supports("tasks") {
 			continue
 		}
 		if sourceMatches(src, sourceName, calendarName) {
@@ -2928,7 +2928,7 @@ func (s *Store) calendarUserEmails(sourceName, calendarName string) []string {
 		return nil
 	}
 	for _, src := range s.config.Sources {
-		if strings.ToLower(strings.TrimSpace(src.Type)) == "calendar" && sourceMatches(src, sourceName, calendarName) {
+		if (src.Supports("events") || src.Supports("tasks")) && sourceMatches(src, sourceName, calendarName) {
 			return sourceUserEmails(src)
 		}
 	}

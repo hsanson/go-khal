@@ -525,7 +525,7 @@ func TestAttendeeSearchOmitsExistingContacts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "contacts.vcf"), []byte(vcf), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Sources: []config.Source{{Path: dir, Type: "addressbook"}}}
+	cfg := &config.Config{Sources: []config.Source{{Path: dir, Types: []string{"contacts"}}}}
 	m := NewModel(cfg, calendar.Dataset{}, calendar.NewStore(cfg))
 	m.eventForm = &eventFormState{attendees: "Ada Lovelace <ada@example.test>"}
 
@@ -946,4 +946,31 @@ func eventEditorRow(t *testing.T, rows []editorRow, key string) editorRow {
 	}
 	t.Fatalf("event editor row %q not found", key)
 	return editorRow{}
+}
+
+func TestEditorCalendarsRespectTypesAndReadOnly(t *testing.T) {
+	calendars := []calendar.Calendar{
+		{Source: "src", Name: "events", Types: []string{"events"}},
+		{Source: "src", Name: "tasks", Types: []string{"tasks"}},
+		{Source: "src", Name: "locked", Types: []string{"events", "tasks"}, ReadOnly: true},
+	}
+	m := NewModel(&config.Config{}, calendar.Dataset{Calendars: calendars}, calendar.NewStore(&config.Config{}))
+	eventChoices := m.calendarEditorChoices("events")
+	taskChoices := m.calendarEditorChoices("tasks")
+	if len(eventChoices) != 1 || eventChoices[0].value != calendarKey("src", "events") ||
+		len(taskChoices) != 1 || taskChoices[0].value != calendarKey("src", "tasks") {
+		t.Fatalf("event choices=%+v task choices=%+v", eventChoices, taskChoices)
+	}
+	m.openEventFormNew()
+	if m.eventForm.calendarKey != calendarKey("src", "events") {
+		t.Fatalf("event default calendar = %q", m.eventForm.calendarKey)
+	}
+	m.openTodoFormNew()
+	if m.todoForm.calendarKey != calendarKey("src", "tasks") {
+		t.Fatalf("task default calendar = %q", m.todoForm.calendarKey)
+	}
+	if m.openEventFormEdit(&calendar.Event{Source: "src", Calendar: "locked"}) ||
+		m.openDeleteConfirm(&calendar.Event{Source: "src", Calendar: "locked"}, nil, false) {
+		t.Fatal("readonly event opened edit or delete")
+	}
 }

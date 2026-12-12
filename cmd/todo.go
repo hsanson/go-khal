@@ -91,7 +91,7 @@ func newTodoNewCommand() *cobra.Command {
 			}
 			if sourceName == "" && len(cfg.Sources) > 0 {
 				for _, src := range cfg.Sources {
-					if strings.EqualFold(src.Type, "calendar") {
+					if src.Supports("tasks") && !src.ReadOnly {
 						sourceName = src.Path
 						break
 					}
