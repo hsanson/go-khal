@@ -37,6 +37,9 @@ func runTUIWithTaskMode(taskMode bool) error {
 		model = tui.NewModel(cfg, ds, store)
 	}
 	defer model.Close()
+	if err := model.ThemeError(); err != nil {
+		return err
+	}
 	if _, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		return fmt.Errorf("run tui: %w", err)
 	}

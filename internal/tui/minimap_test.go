@@ -71,6 +71,25 @@ func TestMinimapLayoutFallsBackFromWeekToWorkweekToDay(t *testing.T) {
 	}
 }
 
+func TestMinimapBlockUsesAccentWithoutCalendarColor(t *testing.T) {
+	useTrueColor(t)
+	start := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.Local)
+	cal := calendar.Calendar{Source: "src", Name: "cal"}
+	key := calendarKey(cal.Source, cal.Name)
+	m := Model{
+		cfg:                config.Default(),
+		selected:           start,
+		styles:             DefaultStyles(),
+		data:               calendar.Dataset{Events: []calendar.Event{{Source: cal.Source, Calendar: cal.Name, Start: start, End: start.Add(time.Hour)}}},
+		calendarVisibility: map[string]bool{key: true},
+		mouse:              &mouseState{},
+	}
+	got := m.renderMinimap(minimapLayout{days: []time.Time{start}, slots: 1, labelWidth: m.minimapLabelWidth()}, 0, 0)
+	if !strings.Contains(got, m.styles.Accent.Render("⣿")) {
+		t.Fatalf("uncolored minimap block does not use accent: %q", got)
+	}
+}
+
 func TestMinimapIncludesDimmedFreeEventsAndFiltersHiddenAndDeclined(t *testing.T) {
 	start := time.Date(2026, time.October, 5, 9, 0, 0, 0, time.Local)
 	cal := calendar.Calendar{Source: "src", Name: "cal"}
@@ -86,10 +105,10 @@ func TestMinimapIncludesDimmedFreeEventsAndFiltersHiddenAndDeclined(t *testing.T
 	if got := m.minimapEventIndexes(); len(got) != 2 {
 		t.Fatalf("default minimap event count = %d, want busy and free events", len(got))
 	}
-	if minimapEventStyle(m.styles.Event, &m.data.Events[0]).GetFaint() {
+	if minimapEventStyle(m.styles.Accent, &m.data.Events[0]).GetFaint() {
 		t.Fatal("busy minimap event is faint")
 	}
-	if !minimapEventStyle(m.styles.Event, &m.data.Events[1]).GetFaint() {
+	if !minimapEventStyle(m.styles.Accent, &m.data.Events[1]).GetFaint() {
 		t.Fatal("free minimap event is not faint")
 	}
 	m.showAllMode = true

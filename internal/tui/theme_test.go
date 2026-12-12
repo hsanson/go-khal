@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,8 +22,8 @@ func TestParseOmarchyPalette(t *testing.T) {
 	if got := styleForeground(theme.styles.Accent); got != "#123456" {
 		t.Fatalf("accent style = %q, want #123456", got)
 	}
-	if got := styleForeground(styleForColor(theme.styles.Event, "")); got != "#6fb8e3" {
-		t.Fatalf("uncolored event = %q, want palette blue", got)
+	if got := styleForeground(styleForColor(theme.styles.Event, "")); got != "#d6e2ee" {
+		t.Fatalf("uncolored event = %q, want theme foreground", got)
 	}
 	if got := styleForeground(styleForColor(theme.styles.Event, "#fedcba")); got != "#fedcba" {
 		t.Fatalf("calendar-colored event = %q, want #fedcba", got)
@@ -119,6 +122,111 @@ func TestOmarchySurfacesUseTerminalDefaultBackground(t *testing.T) {
 	}
 }
 
+func TestTemplateInstallationPreservesUserFiles(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".config", "omarchy", "themed", "go-khal.toml.tpl")
+	if err := installThemeTemplate(home); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(initial, managedThemeTemplate) {
+		t.Fatalf("installed template differs from embedded source: %v", err)
+	}
+	for _, content := range []string{"# go-khal managed template v0\noutdated", "# personal template\ncustom"} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := installThemeTemplate(home); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(content, managedTemplateMarker) != bytes.Equal(got, managedThemeTemplate) {
+			t.Fatalf("installer mishandled %q: %q", content, got)
+		}
+	}
+	target := filepath.Join(home, "personal")
+	if err := os.WriteFile(target, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := installThemeTemplate(home); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "untouched" {
+		t.Fatalf("installer followed user symlink: %q, %v", got, err)
+	}
+}
+
+func TestThemeSourcePrecedenceAndInvalidOverride(t *testing.T) {
+	dir := t.TempDir()
+	generated := filepath.Join(dir, "generated.toml")
+	override := filepath.Join(dir, "override.toml")
+	theme, selected, err := initialTheme(generated, override)
+	if err != nil || selected || styleForeground(theme.styles.Accent) != "117" {
+		t.Fatalf("missing sources: selected=%v, err=%v", selected, err)
+	}
+	if err := os.WriteFile(generated, []byte("# generated from an older template\n"+testOmarchyPalette("#123456")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	theme, selected, err = initialTheme(generated, override)
+	if err != nil || selected || styleForeground(theme.styles.Accent) != "#123456" {
+		t.Fatalf("generated source: selected=%v, err=%v", selected, err)
+	}
+	if err := os.WriteFile(override, []byte(testOmarchyPalette("#654321")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	theme, selected, err = initialTheme(generated, override)
+	if err != nil || !selected || styleForeground(theme.styles.Accent) != "#654321" {
+		t.Fatalf("override source: selected=%v, err=%v", selected, err)
+	}
+	if err := os.WriteFile(override, []byte("[colors]\naccent = \"bad\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := initialTheme(generated, override); err == nil || !strings.Contains(err.Error(), override) {
+		t.Fatalf("malformed override did not identify its path: %v", err)
+	}
+	if err := os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(generated, []byte("not a theme"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	theme, selected, err = initialTheme(generated, override)
+	if err != nil || selected || styleForeground(theme.styles.Accent) != "117" {
+		t.Fatalf("invalid generated theme did not fall back: selected=%v, err=%v", selected, err)
+	}
+}
+
+func TestGeneratedThemeAppliesInterfaceRoles(t *testing.T) {
+	p, err := parseOmarchyPalette([]byte(testOmarchyPalette("#123456")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme := stylesFromOmarchyPalette(p)
+	for name, role := range map[string]struct{ got, want string }{
+		"event":            {styleForeground(theme.styles.Event), p["foreground"]},
+		"accent":           {styleForeground(theme.styles.Accent), p["accent"]},
+		"subtle":           {styleForeground(theme.styles.Subtle), p["muted"]},
+		"border":           {styleBorderForeground(theme.styles.Sidebar), p["muted"]},
+		"focus background": {styleBackground(theme.styles.Focus), p["accent"]},
+		"form title":       {styleForeground(theme.formTheme.Focused.Title), p["accent"]},
+		"form selected":    {styleForeground(theme.formTheme.Focused.SelectedOption), p["green"]},
+		"form cursor":      {styleForeground(theme.formTheme.Focused.TextInput.Cursor), p["bright_yellow"]},
+	} {
+		if role.got != role.want {
+			t.Errorf("%s = %q, want %q", name, role.got, role.want)
+		}
+	}
+}
+
 func styleForeground(style lipgloss.Style) string {
 	color, _ := style.GetForeground().(lipgloss.Color)
 	return string(color)
@@ -135,7 +243,7 @@ func styleBorderForeground(style lipgloss.Style) string {
 }
 
 func testOmarchyPalette(accent string) string {
-	return `mode = "dark"
+	return `[colors]
 accent = "` + accent + `"
 selection = "#243d56"
 muted = "#304860"
@@ -163,6 +271,5 @@ bright_green = "#86b7d8"
 bright_cyan = "#d1eef8"
 bright_blue = "#f2fcff"
 bright_magenta = "#b1d8ee"
-future_key = "ignored"
 `
 }

@@ -4,15 +4,88 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 )
+
+//go:embed go-khal.toml.tpl
+var managedThemeTemplate []byte
+
+const managedTemplateMarker = "# go-khal managed template v"
+
+func installThemeTemplate(home string) error {
+	path := filepath.Join(home, ".config", "omarchy", "themed", "go-khal.toml.tpl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create theme template directory: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return nil // Symlinks and non-files belong to the user.
+		}
+		existing, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read theme template: %w", err)
+		}
+		marker := string(bytes.SplitN(existing, []byte("\n"), 2)[0])
+		version := strings.TrimPrefix(marker, managedTemplateMarker)
+		if _, err := strconv.Atoi(version); !strings.HasPrefix(marker, managedTemplateMarker) || err != nil || bytes.Equal(existing, managedThemeTemplate) {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect theme template: %w", err)
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".go-khal-theme-*")
+	if err != nil {
+		return fmt.Errorf("create theme template: %w", err)
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(managedThemeTemplate); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Chmod(0o644); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return fmt.Errorf("install theme template: %w", err)
+	}
+	return nil
+}
+
+func initialTheme(generatedPath, overridePath string) (themeStyles, bool, error) {
+	override, err := os.ReadFile(overridePath)
+	if err == nil {
+		palette, err := parseOmarchyPalette(override)
+		if err != nil {
+			return themeStyles{}, false, fmt.Errorf("invalid go-khal theme override %s: %w", overridePath, err)
+		}
+		return stylesFromOmarchyPalette(palette), true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return themeStyles{}, false, fmt.Errorf("read go-khal theme override %s: %w", overridePath, err)
+	}
+	theme, status, _ := readThemeStyles(generatedPath)
+	if status == themeValid {
+		return theme, false, nil
+	}
+	if status == themeInvalid {
+		fmt.Fprintf(os.Stderr, "go-khal: invalid generated theme %s; using built-in colors\n", generatedPath)
+	}
+	return defaultInteractiveTheme(), false, nil
+}
 
 type themeLoadStatus uint8
 
@@ -85,25 +158,33 @@ func readThemeStyles(path string) (themeStyles, themeLoadStatus, [sha256.Size]by
 func parseOmarchyPalette(data []byte) (omarchyPalette, error) {
 	palette := make(omarchyPalette, len(omarchyColorKeys))
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	inColors := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if line == "[colors]" && !inColors {
+			inColors = true
+			continue
+		}
+		if !inColors {
+			return nil, fmt.Errorf("expected [colors] section")
+		}
 		key, raw, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, fmt.Errorf("invalid palette line %q", line)
+			return nil, fmt.Errorf("invalid theme line %q", line)
 		}
 		key = strings.TrimSpace(key)
 		if !isOmarchyColorKey(key) {
-			continue
+			return nil, fmt.Errorf("unknown theme color %q", key)
 		}
 		if _, exists := palette[key]; exists {
-			return nil, fmt.Errorf("duplicate palette color %q", key)
+			return nil, fmt.Errorf("duplicate theme color %q", key)
 		}
 		value, err := parseOmarchyColorValue(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("invalid palette color %q: %w", key, err)
+			return nil, fmt.Errorf("invalid theme color %q: %w", key, err)
 		}
 		palette[key] = value
 	}
@@ -112,7 +193,7 @@ func parseOmarchyPalette(data []byte) (omarchyPalette, error) {
 	}
 	for _, key := range omarchyColorKeys {
 		if palette[key] == "" {
-			return nil, fmt.Errorf("missing palette color %q", key)
+			return nil, fmt.Errorf("missing theme color %q", key)
 		}
 	}
 	return palette, nil
@@ -157,7 +238,7 @@ func stylesFromOmarchyPalette(p omarchyPalette) themeStyles {
 		Subtle:          lipgloss.NewStyle().Foreground(color("muted")),
 		Accent:          lipgloss.NewStyle().Foreground(color("accent")).Bold(true),
 		Hour:            lipgloss.NewStyle().Foreground(color("cyan")),
-		Event:           lipgloss.NewStyle().Foreground(color("blue")),
+		Event:           lipgloss.NewStyle().Foreground(color("foreground")),
 		TodoDone:        lipgloss.NewStyle().Foreground(color("bright_green")),
 		TodoOpen:        lipgloss.NewStyle().Foreground(color("yellow")),
 		Container:       lipgloss.NewStyle().Foreground(color("foreground")).Padding(1, 1),

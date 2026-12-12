@@ -161,7 +161,7 @@ func (m Model) renderMinimap(layout minimapLayout, originX, originY int) string 
 					if !allDay {
 						glyph = minimapGlyph(event, hourStart)
 					}
-					line.WriteString(minimapEventStyle(m.styles.Event, event).Render(glyph))
+					line.WriteString(minimapEventStyle(m.styles.Accent, event).Render(glyph))
 					m.addMouseHit(mouseHit{rect: mouseRect{x: x, y: y, width: 1, height: 1}, kind: mouseMinimapEvent, day: day, index: eventIndex})
 					continue
 				}

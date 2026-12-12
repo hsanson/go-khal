@@ -30,7 +30,7 @@ without issues but cannot guarantee there won't be issues with other calendars.
 - Per-calendar metadata (display name, color) including discovery from `displayname`/`color` files
 - Per-calendar show/hide controls to include/exclude all events and todos
 - Optional Nerd Font glyphs for the richest terminal rendering
-- Automatic Omarchy Quattro palette support with live theme reloads.
+- Omarchy themes generated from the app template, with live reload on Linux; pane backgrounds remain terminal-default
 
 ## Installation
 
@@ -252,6 +252,26 @@ Ensure `~/.local/bin` is in the environment inherited by Quickshell. The
 `printformats` and JSON `list` commands implement only the argument forms used
 by [omarchy-calendar](https://github.com/derekross/omarchy-calendar), not the
 complete khal CLI.
+
+### Theme
+
+The interactive UI installs `~/.config/omarchy/themed/go-khal.toml.tpl` from
+its embedded template at startup, unless that path contains a personal file or
+symlink. It updates an older app-managed template but does not run an Omarchy
+refresh. The template maps Omarchy's foreground, muted, accent, selection, and
+terminal colors to calendar, task, border, and form roles. Apply a theme with
+`omarchy theme set <name>` (or refresh it) to generate
+`~/.local/state/omarchy/current/theme/go-khal.toml`.
+
+At startup, `~/.config/go-khal/theme.toml` takes precedence over the generated
+file as a complete `[colors]` theme, not a merge; copy the generated file to
+customize its roles. An invalid personal theme stops startup with an error.
+Otherwise, go-khal uses the generated file, then its built-in colors if no
+valid generated file exists. An invalid generated file at startup warns and
+falls back; invalid live updates retain the last valid theme. Linux watches
+only generated themes; changes to a personal override take effect after
+restarting go-khal. A newly installed template does not invalidate an older
+generated file until the next theme change.
 
 ## Screenshots
 

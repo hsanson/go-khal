@@ -54,39 +54,31 @@ func renderWeekViewport(startWeek, selected time.Time, events []calendar.Event, 
 func renderWeekRow(weekStartDate, selected time.Time, events []calendar.Event, width int, weekStart time.Weekday, styles Styles) string {
 	_ = weekStart
 	parts := make([]string, 0, 7)
-	eventColorByDay := map[string]string{}
-	eventOnDay := map[string]bool{}
-	now := time.Now()
-	for _, ev := range events {
-		k := dayStart(ev.Start).Format("2006-01-02")
-		eventOnDay[k] = true
-		if strings.TrimSpace(ev.Color) == "" {
-			continue
-		}
-		if ev.Start.After(now) || (ev.Start.Before(now) && ev.End.After(now)) {
-			if eventColorByDay[k] == "" {
-				eventColorByDay[k] = ev.Color
+	for i := range 7 {
+		day := weekStartDate.AddDate(0, 0, i)
+		dayEnd := day.AddDate(0, 0, 1)
+		var first *calendar.Event
+		for j := range events {
+			ev := &events[j]
+			if !ev.Start.Before(dayEnd) || !ev.End.After(day) {
+				continue
+			}
+			if first == nil || (ev.AllDay && !first.AllDay) || (ev.AllDay == first.AllDay && ev.Start.Before(first.Start)) {
+				first = ev
 			}
 		}
-	}
-	for _, ev := range events {
-		k := dayStart(ev.Start).Format("2006-01-02")
-		if eventColorByDay[k] == "" && strings.TrimSpace(ev.Color) != "" {
-			eventColorByDay[k] = ev.Color
-		}
-	}
-
-	for i := 0; i < 7; i++ {
-		day := weekStartDate.AddDate(0, 0, i)
-		key := day.Format("2006-01-02")
 		txt := fmt.Sprintf("%2d", day.Day())
-		if eventOnDay[key] {
-			txt = styleForColor(styles.Accent, eventColorByDay[key]).Render(txt)
+		style := lipgloss.NewStyle()
+		if first != nil {
+			style = styleForColor(styles.Accent, first.Color)
 		}
 		if day.Year() == selected.Year() && day.Month() == selected.Month() && day.Day() == selected.Day() {
-			txt = styles.RangeEndpoint.Render(txt)
+			style = styles.RangeEndpoint
+			if first != nil && normalizeColor(first.Color) != "" {
+				style = style.Foreground(styleForColor(styles.Accent, first.Color).GetForeground())
+			}
 		}
-		parts = append(parts, txt)
+		parts = append(parts, style.Render(txt))
 	}
 
 	line := strings.Join(parts, " ")
@@ -155,17 +147,19 @@ func renderAgendaFromItems(items []AgendaListItem, width, maxLines int, timeFmt 
 		}
 
 		line := ""
+		icon := ""
+		textStyle := styles.Event
+		iconStyle := styles.Accent
 		if item.IsFree {
 			line = fmt.Sprintf("  %s-%s  (no events)", formatTimeBoundary(item.Start, item.Day, timeFmt), formatTimeBoundary(item.End, item.Day, timeFmt))
 			line = styles.Subtle.Render(ansi.Truncate(line, max(10, width), "…"))
 		} else if item.Event != nil {
 			ev := *item.Event
-			glyph := iconForEvent(ev)
-			eventStyle := styleForColor(styles.Event, ev.Color)
+			icon = iconForEvent(ev)
+			iconStyle = styleForColor(styles.Accent, ev.Color)
 			if eventRSVPIsNo(ev) {
-				eventStyle = styles.Subtle
+				textStyle = styles.Subtle
 			}
-			icon := glyph
 			if ev.AllDay && (ev.Kind == calendar.EventKindBirthday || ev.Kind == calendar.EventKindAnniversary) {
 				line = fmt.Sprintf("  %s %s", icon, ev.Summary)
 			} else if ev.AllDay {
@@ -173,14 +167,13 @@ func renderAgendaFromItems(items []AgendaListItem, width, maxLines int, timeFmt 
 			} else {
 				line = fmt.Sprintf("  %s %s-%s  %s", icon, ev.Start.Format(timeFmt), ev.End.Format(timeFmt), ev.Summary)
 			}
-			line = eventStyle.Render(ansi.Truncate(line, max(10, width), "…"))
 		} else if item.Todo != nil {
 			todo := *item.Todo
-			todoStyle := styleForColor(styles.Event, todo.Color)
+			icon = "󰄱"
+			iconStyle = styleForColor(styles.Accent, todo.Color)
 			if isTodoDone(todo) {
-				todoStyle = styles.Subtle
+				textStyle = styles.Subtle
 			}
-			icon := "󰄱"
 			summary := todo.Summary
 			if strings.TrimSpace(summary) == "" {
 				summary = "(untitled todo)"
@@ -195,10 +188,15 @@ func renderAgendaFromItems(items []AgendaListItem, width, maxLines int, timeFmt 
 			default:
 				line = fmt.Sprintf("  %s %s", icon, summary)
 			}
-			line = todoStyle.Render(ansi.Truncate(line, max(10, width), "…"))
 		}
-
-		if highlight && i == cursor {
+		if icon != "" {
+			line = ansi.Truncate(line, max(10, width), "…")
+			if highlight && i == cursor {
+				textStyle = styles.SelectedRow
+				iconStyle = styles.SelectedRow.Foreground(iconStyle.GetForeground())
+			}
+			line = textStyle.Render(line[:2]) + iconStyle.Render(icon) + textStyle.Render(line[2+len(icon):])
+		} else if highlight && i == cursor {
 			line = styles.SelectedRow.Render(line)
 		}
 		if item.Event != nil || item.Todo != nil {

@@ -23,6 +23,7 @@ type Model struct {
 	styles                Styles
 	formTheme             *huh.Theme
 	themeMonitor          *themeMonitor
+	themeError            error
 	selected              time.Time
 	width                 int
 	height                int
@@ -237,7 +238,7 @@ func NewModel(cfg *config.Config, data calendar.Dataset, store *calendar.Store) 
 		break
 	}
 
-	themeMonitor, theme := newThemeMonitor()
+	themeMonitor, theme, themeErr := newThemeMonitor()
 
 	now := time.Now()
 	start := calendar.StartOfWeek(now, cfg.WeekStart())
@@ -248,6 +249,7 @@ func NewModel(cfg *config.Config, data calendar.Dataset, store *calendar.Store) 
 		styles:             theme.styles,
 		formTheme:          theme.formTheme,
 		themeMonitor:       themeMonitor,
+		themeError:         themeErr,
 		selected:           now,
 		agendaStart:        dayStart(now),
 		weekViewportStart:  start,
@@ -299,6 +301,7 @@ func (m Model) Init() tea.Cmd { return m.themeMonitor.wait() }
 func (m Model) Close() {
 	m.themeMonitor.close()
 }
+func (m Model) ThemeError() error { return m.themeError }
 
 func (m *Model) applyTheme(theme themeStyles) {
 	if m.formTheme == nil || theme.formTheme == nil {
@@ -3140,9 +3143,7 @@ func (m Model) renderCalendarListPane(width, height, offsetX, offsetY int) strin
 		if m.calendarVisibility[key] {
 			stateIcon = ""
 		}
-		if cal.Color != "" {
-			stateIcon = styleForColor(m.styles.CalendarItem, cal.Color).Render(stateIcon)
-		}
+		stateIcon = styleForColor(m.styles.Accent, cal.Color).Render(stateIcon)
 		name := cal.DisplayName
 		if name == "" {
 			name = cal.Name

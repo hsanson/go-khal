@@ -30,7 +30,6 @@ type themeMonitor struct {
 	stateDir     string
 	themeDir     string
 	colorsPath   string
-	themeName    string
 	done         chan struct{}
 	closeOnce    sync.Once
 	wakeMu       sync.Mutex
@@ -41,20 +40,32 @@ type themeMonitor struct {
 	usingDefault bool
 }
 
-func newThemeMonitor() (*themeMonitor, themeStyles) {
+func newThemeMonitor() (*themeMonitor, themeStyles, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, defaultInteractiveTheme()
+		return nil, defaultInteractiveTheme(), err
 	}
-	return newThemeMonitorAt(filepath.Join(home, ".local", "state", "omarchy", "current"))
+	if err := installThemeTemplate(home); err != nil {
+		return nil, defaultInteractiveTheme(), err
+	}
+	stateDir := filepath.Join(home, ".local", "state", "omarchy", "current")
+	override := filepath.Join(home, ".config", "go-khal", "theme.toml")
+	theme, selected, err := initialTheme(filepath.Join(stateDir, "theme", "go-khal.toml"), override)
+	if err != nil {
+		return nil, defaultInteractiveTheme(), err
+	}
+	if selected {
+		return nil, theme, nil
+	}
+	monitor, _ := newThemeMonitorAt(stateDir)
+	return monitor, theme, nil
 }
 
 func newThemeMonitorAt(stateDir string) (*themeMonitor, themeStyles) {
 	monitor := &themeMonitor{
 		stateDir:   stateDir,
 		themeDir:   filepath.Join(stateDir, "theme"),
-		colorsPath: filepath.Join(stateDir, "theme", "colors.toml"),
-		themeName:  filepath.Join(stateDir, "theme.name"),
+		colorsPath: filepath.Join(stateDir, "theme", "go-khal.toml"),
 		done:       make(chan struct{}),
 		fd:         -1,
 		wakeFD:     -1,
@@ -241,7 +252,7 @@ func (m *themeMonitor) hasRelevantEvent(data []byte) bool {
 }
 
 func (m *themeMonitor) relevantPath(path string) bool {
-	for _, target := range []string{m.stateDir, m.themeDir, m.colorsPath, m.themeName} {
+	for _, target := range []string{m.stateDir, m.themeDir, m.colorsPath} {
 		if path == target || pathContains(target, path) {
 			return true
 		}

@@ -12,7 +12,7 @@ import (
 func TestThemeMonitorReloadsAndRecovers(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "current")
 	themeDir := filepath.Join(stateDir, "theme")
-	colorsPath := filepath.Join(themeDir, "colors.toml")
+	colorsPath := filepath.Join(themeDir, "go-khal.toml")
 	if err := os.MkdirAll(themeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestThemeMonitorReloadsAndRecovers(t *testing.T) {
 	}
 	select {
 	case <-repaired:
-		t.Fatal("invalid palette replaced the last valid theme")
+		t.Fatal("invalid generated theme replaced the last valid theme")
 	case <-time.After(50 * time.Millisecond):
 	}
 	if err := os.WriteFile(colorsPath, []byte(testOmarchyPalette("#777777")), 0o644); err != nil {
@@ -61,7 +61,7 @@ func TestThemeMonitorReloadsAndRecovers(t *testing.T) {
 			t.Fatalf("repaired accent = %q, want #777777", got)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for repaired palette")
+		t.Fatal("timed out waiting for repaired generated theme")
 	}
 
 	fallback := themeAfterChange(t, monitor, func() {
@@ -91,6 +91,76 @@ func TestThemeMonitorReloadsAndRecovers(t *testing.T) {
 	case <-stopped:
 	case <-time.After(time.Second):
 		t.Fatal("theme monitor did not stop")
+	}
+}
+
+func TestThemeMonitorFollowsAtomicThemeSwitch(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "current")
+	oldTheme := filepath.Join(stateDir, "old")
+	newTheme := filepath.Join(stateDir, "new")
+	for _, dir := range []string{oldTheme, newTheme} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, accent := range map[string]string{
+		filepath.Join(oldTheme, "go-khal.toml"): "#123456",
+		filepath.Join(newTheme, "go-khal.toml"): "#abcdef",
+	} {
+		if err := os.WriteFile(path, []byte(testOmarchyPalette(accent)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(oldTheme, filepath.Join(stateDir, "theme")); err != nil {
+		t.Fatal(err)
+	}
+	monitor, initial := newThemeMonitorAt(stateDir)
+	defer monitor.shutdown()
+	if got := styleForeground(initial.styles.Accent); got != "#123456" {
+		t.Fatalf("initial accent = %q", got)
+	}
+	if err := monitor.start(); err != nil {
+		t.Fatal(err)
+	}
+	updated := themeAfterChange(t, monitor, func() {
+		next := filepath.Join(stateDir, "next-theme")
+		if err := os.Symlink(newTheme, next); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, filepath.Join(stateDir, "theme")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := styleForeground(updated.styles.Accent); got != "#abcdef" {
+		t.Fatalf("switched accent = %q", got)
+	}
+}
+
+func TestPersonalThemeDisablesGeneratedWatcher(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateDir := filepath.Join(home, ".local", "state", "omarchy", "current", "theme")
+	overrideDir := filepath.Join(home, ".config", "go-khal")
+	for _, dir := range []string{stateDir, overrideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "go-khal.toml"), []byte(testOmarchyPalette("#123456")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(overrideDir, "theme.toml"), []byte(testOmarchyPalette("#654321")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	monitor, theme, err := newThemeMonitor()
+	if err != nil || monitor != nil || styleForeground(theme.styles.Accent) != "#654321" {
+		t.Fatalf("override startup: monitor=%v, accent=%q, error=%v", monitor, styleForeground(theme.styles.Accent), err)
+	}
+	if err := os.WriteFile(filepath.Join(overrideDir, "theme.toml"), []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := newThemeMonitor(); err == nil {
+		t.Fatal("invalid personal theme did not stop startup")
 	}
 }
 

@@ -65,6 +65,9 @@ func newImportCommand() *cobra.Command {
 			}
 			model := tui.NewEventImportModel(cfg, ds, store, imported, existing)
 			defer model.Close()
+			if err := model.ThemeError(); err != nil {
+				return err
+			}
 			if _, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 				return fmt.Errorf("run import editor: %w", err)
 			}
