@@ -87,7 +87,9 @@ func TestPaneBordersUseFocusColors(t *testing.T) {
 		want  string
 	}{
 		{"themed inactive", theme.styles.MainPanel, "#304860"},
-		{"themed focused", theme.styles.FocusedPanel, "#f2fcff"},
+		{"themed focused", theme.styles.FocusedPanel, "#123456"},
+		{"themed overlay", theme.styles.Overlay, "#f2fcff"},
+		{"themed form", theme.formTheme.Focused.Base, "#f2fcff"},
 		{"fallback inactive", DefaultStyles().MainPanel, "240"},
 		{"fallback focused", DefaultStyles().FocusedPanel, "117"},
 	} {

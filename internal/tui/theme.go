@@ -244,7 +244,7 @@ func stylesFromOmarchyPalette(p omarchyPalette) themeStyles {
 		Container:       lipgloss.NewStyle().Foreground(color("foreground")).Padding(1, 1),
 		Sidebar:         lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("muted")).Padding(0, 1),
 		MainPanel:       lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("muted")).Padding(0, 1),
-		FocusedPanel:    lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("active_border_color")).Padding(0, 1),
+		FocusedPanel:    lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("accent")).Padding(0, 1),
 		PanelTitle:      lipgloss.NewStyle().Bold(true).Foreground(color("bright_magenta")),
 		CalendarItem:    lipgloss.NewStyle().Foreground(color("blue")),
 		DayHeader:       lipgloss.NewStyle().Bold(true).Foreground(color("bright_cyan")),
