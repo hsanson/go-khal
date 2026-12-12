@@ -1134,9 +1134,10 @@ func (m Model) renderEditorRow(row editorRow, selected bool, width int) string {
 	key := editorRowKey(row)
 	if key == "attendees-add" || key == "alarms-add" || key == "form-cancel" || key == "form-save" || key == "form-delete" {
 		buttonStyle := m.styles.PrimaryButton
-		if key == "form-cancel" {
+		switch key {
+		case "form-cancel":
 			buttonStyle = m.styles.SecondaryButton
-		} else if key == "form-delete" {
+		case "form-delete":
 			buttonStyle = m.styles.DangerButton
 		}
 		line := prefix + buttonStyle.Render(editorButtonLabel(key))

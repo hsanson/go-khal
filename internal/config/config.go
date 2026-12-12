@@ -249,13 +249,13 @@ func writeFileAtomic(path string, data []byte) error {
 		return fmt.Errorf("create temporary config: %w", err)
 	}
 	name := file.Name()
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
 	if err := file.Chmod(0o644); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("set config permissions: %w", err)
 	}
 	if _, err := file.Write(data); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("write temporary config: %w", err)
 	}
 	if err := file.Close(); err != nil {

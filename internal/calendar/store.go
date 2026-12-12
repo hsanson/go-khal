@@ -545,8 +545,7 @@ func (s *Store) componentToEvents(comp *ical.Component, src calendarSource, file
 		return []Event{base}
 	}
 
-	from := time.Now().In(src.location).AddDate(0, -12, 0)
-	to := time.Now().In(src.location).AddDate(0, 24, 0)
+	var from, to time.Time
 	if s != nil && s.rangeStart != nil && s.rangeEnd != nil {
 		from = s.rangeStart.In(src.location).Add(-duration)
 		to = s.rangeEnd.In(src.location)

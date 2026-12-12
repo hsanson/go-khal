@@ -474,11 +474,11 @@ func TestOuterActionsRenderHorizontallyAndNavigate(t *testing.T) {
 		t.Fatal("Left did not move from Delete to Cancel")
 	}
 
-	_, _, cancelX, cancelWidth, deleteX, deleteWidth := m.renderEditorActions(false, false, false, true, 80)
+	_, _, _, _, deleteX, deleteWidth := m.renderEditorActions(false, false, false, true, 80)
 	if deleteX+deleteWidth != 80 {
 		t.Fatalf("Delete right edge = %d, want 80", deleteX+deleteWidth)
 	}
-	_, _, cancelX, cancelWidth, deleteX, _ = m.renderEditorActions(false, false, false, true, 20)
+	_, _, cancelX, cancelWidth, deleteX, _ := m.renderEditorActions(false, false, false, true, 20)
 	if deleteX != cancelX+cancelWidth+2 {
 		t.Fatalf("narrow Delete x = %d, want collapsed gap at %d", deleteX, cancelX+cancelWidth+2)
 	}

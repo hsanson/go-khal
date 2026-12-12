@@ -47,13 +47,13 @@ func installThemeTemplate(home string) error {
 	if err != nil {
 		return fmt.Errorf("create theme template: %w", err)
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if _, err := file.Write(managedThemeTemplate); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	if err := file.Chmod(0o644); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	if err := file.Close(); err != nil {
