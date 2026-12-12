@@ -803,24 +803,53 @@ func TestTaskModeShowAllControlsCompletedTasks(t *testing.T) {
 	}
 }
 
-func TestCalendarsPaneQAndEscReturnToAgenda(t *testing.T) {
-	cal := calendar.Calendar{Source: "src", Name: "cal"}
-	for _, key := range []string{"q", "esc"} {
-		m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{Calendars: []calendar.Calendar{cal}}, nil)
-		m.focusedPane = paneCalendars
-
-		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
-		if key == "esc" {
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
+func TestQAndEscQuitFromEveryWorkspacePane(t *testing.T) {
+	for _, pane := range []struct {
+		name  string
+		value workspacePane
+	}{
+		{"Calendar", paneCalendar},
+		{"Agenda", paneAgenda},
+		{"Details", paneDetails},
+		{"Calendars", paneCalendars},
+	} {
+		for _, key := range []struct {
+			name string
+			msg  tea.KeyMsg
+		}{
+			{"q", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}},
+			{"esc", tea.KeyMsg{Type: tea.KeyEsc}},
+		} {
+			t.Run(pane.name+"/"+key.name, func(t *testing.T) {
+				m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{}, nil)
+				m.focusedPane = pane.value
+				updated, cmd := m.Update(key.msg)
+				if cmd == nil {
+					t.Fatal("workspace quit key returned no command")
+				}
+				if _, ok := cmd().(tea.QuitMsg); !ok {
+					t.Fatal("workspace quit key did not quit")
+				}
+				if next := updated.(Model); next.focusedPane != pane.value ||
+					!strings.Contains(next.shortcutsLegend(), "[esc/q] Exit") ||
+					!strings.Contains(strings.Join(next.helpLines(), "\n"), "esc, q      Exit") {
+					t.Fatal("workspace quit key changed pane focus or left stale help text")
+				}
+			})
 		}
-		updated, cmd := m.Update(msg)
-		next := updated.(Model)
+	}
+}
 
-		if cmd != nil {
-			t.Fatalf("%s in Calendars should not quit or run a command", key)
-		}
-		if next.focusedPane != paneAgenda {
-			t.Fatalf("%s focus = %v, want Agenda", key, next.focusedPane)
+func TestHelpQAndEscCloseWithoutQuitting(t *testing.T) {
+	for _, key := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{'q'}},
+		{Type: tea.KeyEsc},
+	} {
+		m := NewModel(&config.Config{}, calendar.Dataset{}, nil)
+		m.showHelpOverlay = true
+		updated, cmd := m.Update(key)
+		if cmd != nil || updated.(Model).showHelpOverlay {
+			t.Fatalf("%s should close help without quitting", key.String())
 		}
 	}
 }
@@ -850,17 +879,17 @@ func TestEnterFocusesSelectedTaskDetails(t *testing.T) {
 	}
 }
 
-func TestCalendarsShortcutQReturnsToAgenda(t *testing.T) {
+func TestCalendarsShortcutHReturnsToAgenda(t *testing.T) {
 	cal := calendar.Calendar{Source: "src", Name: "cal"}
 	m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{Calendars: []calendar.Calendar{cal}}, nil)
 
 	opened, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
-	closed, cmd := opened.(Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	closed, cmd := opened.(Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
 	if cmd != nil {
-		t.Fatal("q in Calendars should not quit")
+		t.Fatal("h in Calendars should not quit")
 	}
 	if closed.(Model).focusedPane != paneAgenda {
-		t.Fatal("q should return focus to Agenda")
+		t.Fatal("h should return focus to Agenda")
 	}
 }
 

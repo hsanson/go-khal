@@ -423,14 +423,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.moveWorkspaceFocus(delta)
 			return m, nil
 		}
-		if key == "ctrl+c" {
+		if key == "ctrl+c" || key == "q" || key == "esc" {
 			return m, tea.Quit
 		}
 
 		switch m.focusedPane {
 		case paneDetails:
 			switch key {
-			case "esc", "q", "enter", " ":
+			case "enter", " ":
 				m.focusedPane = paneAgenda
 				m.detailScroll = 0
 			case "e":
@@ -470,7 +470,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.calendarVisibility[calendarKey] = !m.calendarVisibility[calendarKey]
 					m.ensureEventSelectionValid()
 				}
-			case "esc", "q", "h", "c":
+			case "h", "c":
 				m.focusedPane = paneAgenda
 			}
 			m.ensureCalendarCursorVisible(m.calendarPaneHeight())
@@ -498,8 +498,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.focusAgendaAtSelectedDate()
 			case "n":
 				return m, m.openNewItem()
-			case "esc", "q":
-				m.focusedPane = paneAgenda
 			case "c":
 				m.focusedPane = paneCalendars
 				m.ensureCalendarCursorVisible(m.calendarPaneHeight())
@@ -508,9 +506,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		if key == "q" || key == "esc" {
-			return m, tea.Quit
-		}
 		switch key {
 		case "j", "down":
 			m.moveEventCursor(1)
@@ -3499,15 +3494,15 @@ func (m Model) shortcutsLegend() string {
 	}
 	switch m.focusedPane {
 	case paneCalendar:
-		return "[esc/q] Back  [h/l] Day  [j/k] Week  [enter] Agenda  [n] New  [tab/s-tab] Pane  [?] Help"
+		return "[esc/q] Exit  [h/l] Day  [j/k] Week  [enter] Agenda  [n] New  [tab/s-tab] Pane  [?] Help"
 	case paneCalendars:
-		return "[esc/q] Back  [j/k] Calendar  [enter/spc] Hide/Show  [tab/s-tab] Pane  [?] Help"
+		return "[esc/q] Exit  [j/k] Calendar  [enter/spc] Hide/Show  [tab/s-tab] Pane  [?] Help"
 	case paneDetails:
 		join := ""
 		if m.hasSelectedVideoCall() {
 			join = "  [v] Join"
 		}
-		return "[esc/q] Back  [j/k] Scroll" + join + "  [e] Edit  [n] New  [tab/s-tab] Pane  [?] Help"
+		return "[esc/q] Exit  [j/k] Scroll" + join + "  [e] Edit  [n] New  [tab/s-tab] Pane  [?] Help"
 	}
 	if m.showTasksMode {
 		return "[esc/q] Exit  [j/k] Task  [h] Calendar  [enter] Details  [n] New  [spc] Done/Undone  [tab/s-tab] Pane  [?] Help"
@@ -3541,7 +3536,7 @@ func (m Model) helpLines() []string {
 			item = "task"
 		}
 		return []string{
-			"esc, q      Back to list",
+			"esc, q      Exit",
 			"ctrl+c      Exit",
 			"h/l, ←/→    Previous / next day",
 			"j/k, ↑/↓    Previous / next week",
@@ -3556,7 +3551,7 @@ func (m Model) helpLines() []string {
 		}
 	case paneCalendars:
 		return []string{
-			"esc, q      Back to list",
+			"esc, q      Exit",
 			"ctrl+c      Exit",
 			"j/k, ↑/↓    Next / previous calendar",
 			"enter, spc  Hide/show calendar",
@@ -3567,7 +3562,7 @@ func (m Model) helpLines() []string {
 		}
 	case paneDetails:
 		lines := []string{
-			"esc, q      Back to list",
+			"esc, q      Exit",
 			"ctrl+c      Exit",
 			"j/k, ↑/↓    Scroll down/up",
 			"enter, spc  Back to list",
