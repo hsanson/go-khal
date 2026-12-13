@@ -1485,3 +1485,227 @@ func assertEditorFocusVisible(t *testing.T, m Model, focus, errMsg string) {
 		t.Fatalf("editor bottom borders = %d, want 3:\n%s", got, view)
 	}
 }
+
+func TestReadOnlyDetailsShowActualItemCalendar(t *testing.T) {
+	now := time.Now()
+	locked := calendar.Calendar{Source: "src", Name: "locked", DisplayName: "Shared", ReadOnly: true}
+	writable := calendar.Calendar{Source: "src", Name: "personal", DisplayName: "Personal"}
+	event := calendar.Event{UID: "event", Source: locked.Source, Calendar: locked.Name, Start: now, End: now.Add(time.Hour)}
+	todo := calendar.Todo{UID: "task", Source: locked.Source, Calendar: locked.Name, Due: &now}
+	m := NewModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{writable, locked}}, nil)
+	for _, tc := range []struct {
+		name   string
+		render func() string
+	}{
+		{"event", func() string { return m.renderEventDetailsFor(event, 100, 40) }},
+		{"task", func() string { return m.renderTodoDetailsFor(todo, "todo-end", 100, 40) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ansi.Strip(tc.render())
+			if !strings.Contains(got, "Shared (Read-only)") || strings.Contains(got, "Personal (Read-only)") {
+				t.Fatalf("wrong calendar marked read-only:\n%s", got)
+			}
+		})
+	}
+	event.Calendar, todo.Calendar = writable.Name, writable.Name
+	if strings.Contains(m.renderEventDetailsFor(event, 100, 40), "Read-only") ||
+		strings.Contains(m.renderTodoDetailsFor(todo, "todo-end", 100, 40), "Read-only") {
+		t.Fatal("writable details marked read-only")
+	}
+}
+
+func TestReadOnlyShortcutsAndMutationErrors(t *testing.T) {
+	now := time.Now()
+	locked := calendar.Calendar{Source: "src", Name: "locked", DisplayName: "Shared", ReadOnly: true}
+	writable := calendar.Calendar{Source: "src", Name: "personal"}
+	eventStart := dayStart(now).Add(9 * time.Hour)
+	event := calendar.Event{UID: "locked-event", Source: "src", Calendar: "locked", Start: eventStart, End: eventStart.Add(time.Hour)}
+	nextEvent := calendar.Event{UID: "next-event", Source: "src", Calendar: "personal", Start: eventStart.Add(2 * time.Hour), End: eventStart.Add(3 * time.Hour)}
+	task := calendar.Todo{UID: "locked-task", Source: "src", Calendar: "locked", Due: &now, Priority: 5}
+	nextDue := now.Add(time.Hour)
+	nextTask := calendar.Todo{UID: "next-task", Source: "src", Calendar: "personal", Due: &nextDue}
+	for _, tc := range []struct {
+		name     string
+		newModel func() Model
+		keys     []tea.KeyMsg
+	}{
+		{"event", func() Model {
+			return NewModel(&config.Config{}, calendar.Dataset{
+				Calendars: []calendar.Calendar{locked, writable}, Events: []calendar.Event{event, nextEvent},
+			}, nil)
+		}, []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'e'}}, {Type: tea.KeyCtrlD}}},
+		{"task", func() Model {
+			return NewTaskModeModel(&config.Config{}, calendar.Dataset{
+				Calendars: []calendar.Calendar{locked, writable}, Todos: []calendar.Todo{task, nextTask},
+			}, nil)
+		}, []tea.KeyMsg{
+			{Type: tea.KeyRunes, Runes: []rune{'e'}}, {Type: tea.KeyCtrlD},
+			{Type: tea.KeySpace}, {Type: tea.KeyRunes, Runes: []rune{'x'}},
+			{Type: tea.KeyRunes, Runes: []rune{'d'}}, {Type: tea.KeyRunes, Runes: []rune{'p'}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.newModel()
+			m.width, m.height = 120, 40
+			original := append([]calendar.Todo(nil), m.data.Todos...)
+			for _, pane := range []workspacePane{paneAgenda, paneDetails} {
+				m.focusedPane = pane
+				legend := m.shortcutsLegend()
+				if strings.Contains(legend, "[e] Edit") || strings.Contains(legend, "[spc] Done") ||
+					!strings.Contains(legend, "[n] New") {
+					t.Fatalf("read-only %s footer: %s", tc.name, legend)
+				}
+				help := strings.Join(m.helpLines(), "\n")
+				for _, shortcut := range []string{"e           Edit selected", "ctrl+d      Delete selected"} {
+					found := false
+					for _, line := range m.helpLines() {
+						if strings.HasPrefix(line, shortcut) && strings.HasSuffix(line, "(writable items only)") {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Fatalf("%s help lacks qualified %s: %s", tc.name, shortcut, help)
+					}
+				}
+				if pane == paneDetails {
+					for _, key := range tc.keys[:2] {
+						next, _ := m.Update(key)
+						m = next.(Model)
+						if !strings.Contains(m.actionErr, `calendar "Shared" is read-only`) {
+							t.Fatalf("%s Details %s error: %q", tc.name, key.String(), m.actionErr)
+						}
+					}
+					m.focusedPane = paneAgenda
+					continue
+				}
+				for _, key := range tc.keys {
+					next, _ := m.Update(key)
+					m = next.(Model)
+					if !strings.Contains(m.actionErr, `calendar "Shared" is read-only`) || m.eventForm != nil ||
+						m.todoForm != nil || m.deleteConfirm != nil || !reflect.DeepEqual(m.data.Todos, original) {
+						t.Fatalf("%s %s changed read-only item: error=%q todos=%+v", tc.name, key.String(), m.actionErr, m.data.Todos)
+					}
+					if !strings.Contains(m.View(), `Error: calendar "Shared" is read-only`) {
+						t.Fatalf("%s %s did not render error", tc.name, key.String())
+					}
+				}
+			}
+			next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+			m = next.(Model)
+			if m.actionErr != "" || !m.selectedItemEditable() {
+				t.Fatalf("%s moving to writable item left error or disabled edit: %q", tc.name, m.actionErr)
+			}
+			if !strings.Contains(m.shortcutsLegend(), "[e] Edit") && tc.name == "event" {
+				t.Fatal("writable event lost Edit footer")
+			}
+			if !strings.Contains(m.shortcutsLegend(), "[spc] Done") && tc.name == "task" {
+				t.Fatal("writable task lost Done footer")
+			}
+			next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			m = next.(Model)
+			if m.eventForm == nil && m.todoForm == nil {
+				t.Fatalf("%s New was blocked by prior read-only item", tc.name)
+			}
+		})
+	}
+}
+
+func TestReadOnlyTaskSharedUpdateRejectsWithoutStore(t *testing.T) {
+	now := time.Now()
+	todo := calendar.Todo{UID: "task", Source: "src", Calendar: "locked", Due: &now, Priority: 5}
+	m := NewTaskModeModel(&config.Config{}, calendar.Dataset{
+		Calendars: []calendar.Calendar{{Source: "src", Name: "locked", ReadOnly: true}},
+		Todos:     []calendar.Todo{todo},
+	}, nil)
+	priority := 1
+	if err := m.updateSelectedTodo(todo.UID, calendar.TodoUpdate{Priority: &priority}); !strings.Contains(err, "read-only") {
+		t.Fatalf("shared update error = %q", err)
+	}
+	if !reflect.DeepEqual(m.data.Todos[0], todo) {
+		t.Fatalf("shared update modified read-only task: %+v", m.data.Todos[0])
+	}
+}
+
+func TestReadOnlyReasonClearsAndIsAbsentWithoutItem(t *testing.T) {
+	now := time.Now()
+	event := calendar.Event{UID: "event", Source: "src", Calendar: "locked", Start: now, End: now.Add(time.Hour)}
+	m := NewModel(&config.Config{}, calendar.Dataset{
+		Calendars: []calendar.Calendar{{Source: "src", Name: "locked", ReadOnly: true}},
+		Events:    []calendar.Event{event},
+	}, nil)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = next.(Model)
+	if m.actionErr == "" {
+		t.Fatal("readonly event did not report blocked edit")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	m = next.(Model)
+	if m.actionErr != "" {
+		t.Fatalf("next non-mutating action left error: %q", m.actionErr)
+	}
+	m = NewModel(&config.Config{}, calendar.Dataset{
+		Calendars: []calendar.Calendar{{Source: "src", Name: "locked", ReadOnly: true}},
+	}, nil)
+	m.eventCursor = -1
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'e'}}, {Type: tea.KeyCtrlD}} {
+		next, _ = m.Update(key)
+		m = next.(Model)
+		if m.actionErr != "" {
+			t.Fatalf("unselected %s reported read-only: %q", key.String(), m.actionErr)
+		}
+	}
+
+	m = NewModel(&config.Config{}, calendar.Dataset{
+		Calendars: []calendar.Calendar{{Source: "src", Name: "locked", ReadOnly: true}},
+	}, nil)
+	m.temporaryFreeStart = dayStart(now).Add(12 * time.Hour)
+	freeFound := false
+	for i, item := range m.agendaItems() {
+		if item.IsFree {
+			m.eventCursor = i
+			freeFound = true
+			break
+		}
+	}
+	if !freeFound {
+		t.Fatal("temporary free slot missing")
+	}
+	if m.selectedItemEditable() || strings.Contains(m.shortcutsLegend(), "[e] Edit") {
+		t.Fatal("free slot advertises editing")
+	}
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'e'}}, {Type: tea.KeyCtrlD}} {
+		next, _ = m.Update(key)
+		m = next.(Model)
+		if m.actionErr != "" {
+			t.Fatalf("free slot %s reported read-only: %q", key.String(), m.actionErr)
+		}
+	}
+}
+
+func TestNewRequiresWritableCalendar(t *testing.T) {
+	locked := calendar.Calendar{Source: "src", Name: "locked", ReadOnly: true}
+	for _, tc := range []struct {
+		name  string
+		model Model
+	}{
+		{"event", NewModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{locked}}, nil)},
+		{"task", NewTaskModeModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{locked}}, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, pane := range []workspacePane{paneCalendar, paneAgenda, paneDetails} {
+				m := tc.model
+				m.focusedPane = pane
+				if strings.Contains(m.shortcutsLegend(), "[n] New") ||
+					!strings.Contains(strings.Join(m.helpLines(), "\n"), "writable calendar required") {
+					t.Fatalf("%s pane %d advertises unavailable New", tc.name, pane)
+				}
+				next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+				m = next.(Model)
+				if m.eventForm != nil || m.todoForm != nil || m.actionErr != "no writable calendar available" {
+					t.Fatalf("%s pane %d opened unavailable New: %q", tc.name, pane, m.actionErr)
+				}
+			}
+		})
+	}
+}

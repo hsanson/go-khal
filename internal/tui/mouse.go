@@ -117,6 +117,7 @@ func (m Model) updateMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 	if activeDialog && !mouseDialogTarget(hit.kind) {
 		return m, nil
 	}
+	m.actionErr = ""
 
 	switch hit.kind {
 	case mouseCalendarPane:

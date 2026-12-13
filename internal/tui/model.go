@@ -385,6 +385,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.updateMouse(tea.MouseEvent(msg))
 	case tea.KeyMsg:
+		m.actionErr = ""
 		key := msg.String()
 		if m.showHelpOverlay {
 			if key == "?" || key == "q" || key == "esc" {
@@ -2682,6 +2683,9 @@ func (m Model) renderEventDetailsFor(ev calendar.Event, width, height int) strin
 	if calendarName == "" {
 		calendarName = m.calendarDisplayName(calendarKey(ev.Source, ev.Calendar))
 	}
+	if cal := m.calendarByKey(calendarKey(ev.Source, ev.Calendar)); cal != nil && cal.ReadOnly {
+		calendarName += " (Read-only)"
+	}
 	meta := []string{
 		m.styles.detailLine("󰉢", "Title", emptyDefault(ev.Summary, "(untitled event)"), width),
 		m.styles.detailLine("", "Calendar", calendarName, width),
@@ -2766,6 +2770,9 @@ func (m Model) renderTodoDetailsFor(todo calendar.Todo, mode string, width, heig
 	calendarName := strings.TrimSpace(todo.DisplayName)
 	if calendarName == "" {
 		calendarName = m.calendarDisplayName(calendarKey(todo.Source, todo.Calendar))
+	}
+	if cal := m.calendarByKey(calendarKey(todo.Source, todo.Calendar)); cal != nil && cal.ReadOnly {
+		calendarName += " (Read-only)"
 	}
 	meta := []string{
 		m.styles.detailLine("󰉢", "Title", emptyDefault(todo.Summary, "(untitled task)"), width),
@@ -3492,9 +3499,17 @@ func (m Model) shortcutsLegend() string {
 	if m.eventForm != nil || m.todoForm != nil {
 		return "[esc/q] Cancel  [ctrl+s] Save  [j/k] Next / Prev  [h/l/←/→] Change  [enter] Edit  [?] Help"
 	}
+	kind := "events"
+	if m.showTasksMode {
+		kind = "tasks"
+	}
+	newAction := ""
+	if m.firstWritableCalendarKey(kind) != "" {
+		newAction = "  [n] New"
+	}
 	switch m.focusedPane {
 	case paneCalendar:
-		return "[esc/q] Exit  [h/l] Day  [j/k] Week  [enter] Agenda  [n] New  [tab/s-tab] Pane  [?] Help"
+		return "[esc/q] Exit  [h/l] Day  [j/k] Week  [enter] Agenda" + newAction + "  [tab/s-tab] Pane  [?] Help"
 	case paneCalendars:
 		return "[esc/q] Exit  [j/k] Calendar  [enter/spc] Hide/Show  [tab/s-tab] Pane  [?] Help"
 	case paneDetails:
@@ -3502,16 +3517,28 @@ func (m Model) shortcutsLegend() string {
 		if m.hasSelectedVideoCall() {
 			join = "  [v] Join"
 		}
-		return "[esc/q] Exit  [j/k] Scroll" + join + "  [e] Edit  [n] New  [tab/s-tab] Pane  [?] Help"
+		edit := ""
+		if m.selectedItemEditable() {
+			edit = "  [e] Edit"
+		}
+		return "[esc/q] Exit  [j/k] Scroll" + join + edit + newAction + "  [tab/s-tab] Pane  [?] Help"
 	}
 	if m.showTasksMode {
-		return "[esc/q] Exit  [j/k] Task  [h] Calendar  [enter] Details  [n] New  [spc] Done/Undone  [tab/s-tab] Pane  [?] Help"
+		done := ""
+		if m.selectedItemEditable() {
+			done = "  [spc] Done/Undone"
+		}
+		return "[esc/q] Exit  [j/k] Task  [h] Calendar  [enter] Details" + newAction + done + "  [tab/s-tab] Pane  [?] Help"
 	}
 	join := ""
 	if m.hasSelectedVideoCall() {
 		join = "  [v] Join"
 	}
-	return "[esc/q] Exit  [j/k] Event  [h] Calendar  [enter] Details  [e] Edit" + join + "  [n] New  [tab/s-tab] Pane  [?] Help"
+	edit := ""
+	if m.selectedItemEditable() {
+		edit = "  [e] Edit"
+	}
+	return "[esc/q] Exit  [j/k] Event  [h] Calendar  [enter] Details" + edit + join + newAction + "  [tab/s-tab] Pane  [?] Help"
 }
 
 func (m Model) helpLines() []string {
@@ -3543,7 +3570,7 @@ func (m Model) helpLines() []string {
 			"ctrl+k/j    Previous / next month",
 			"ctrl+h/l    Previous / next year",
 			"enter       Focus Agenda/Tasks at date",
-			"n           New " + item,
+			"n           New " + item + " (writable calendar required)",
 			"c           Focus Calendars",
 			"tab         Next pane",
 			"shift+tab   Previous pane",
@@ -3571,9 +3598,9 @@ func (m Model) helpLines() []string {
 			lines = append(lines, "v           Join video call")
 		}
 		return append(lines,
-			"e           Edit selected item",
-			"n           New item",
-			"ctrl+d      Delete selected item",
+			"e           Edit selected item (writable items only)",
+			"n           New item (writable calendar required)",
+			"ctrl+d      Delete selected item (writable items only)",
 			"tab         Next pane",
 			"shift+tab   Previous pane",
 			"?           Toggle help",
@@ -3591,13 +3618,13 @@ func (m Model) helpLines() []string {
 			"ctrl+h/l    Previous / next year",
 			"t           Jump to today",
 			"enter       Focus Details",
-			"e           Edit selected task",
-			"n           New task",
-			"spc, x, d   Toggle done status",
-			"p           Cycle task priority",
+			"e           Edit selected task (writable items only)",
+			"n           New task (writable calendar required)",
+			"spc, x, d   Toggle done status (writable items only)",
+			"p           Cycle task priority (writable items only)",
 			"f           Show/hide completed",
 			"m           Open events",
-			"ctrl+d      Delete selected task",
+			"ctrl+d      Delete selected task (writable items only)",
 			"c           Focus Calendars",
 			"tab         Next pane",
 			"shift+tab   Previous pane",
@@ -3615,15 +3642,15 @@ func (m Model) helpLines() []string {
 		"ctrl+h/l    Previous / next year",
 		"t           Today",
 		"enter       Focus Details",
-		"e           Edit selected event",
+		"e           Edit selected event (writable items only)",
 	}
 	if m.hasSelectedVideoCall() {
 		lines = append(lines, "v           Join video call")
 	}
 	return append(lines,
-		"n           New event",
+		"n           New event (writable calendar required)",
 		"m           Open tasks",
-		"ctrl+d      Delete selected event",
+		"ctrl+d      Delete selected event (writable items only)",
 		"c           Focus Calendars",
 		"f           Show/hide free and declined",
 		"g           Show/hide minimap",
@@ -3859,6 +3886,27 @@ func (m *Model) selectedTodo() (calendar.Todo, bool) {
 	return *items[m.eventCursor].Todo, true
 }
 
+func (m Model) selectedItemEditable() bool {
+	items := m.agendaItems()
+	if m.eventCursor < 0 || m.eventCursor >= len(items) || items[m.eventCursor].IsFree {
+		return false
+	}
+	item := items[m.eventCursor]
+	if item.Event != nil {
+		return m.itemCalendarEditable(item.Event.Source, item.Event.Calendar, "events")
+	}
+	if item.Todo != nil {
+		return m.itemCalendarEditable(item.Todo.Source, item.Todo.Calendar, "tasks")
+	}
+	return false
+}
+
+func (m *Model) readOnlyError(source, name string) {
+	if cal := m.calendarByKey(calendarKey(source, name)); cal != nil && cal.ReadOnly {
+		m.actionErr = fmt.Sprintf("calendar %q is read-only", m.calendarDisplayName(calendarKey(source, name)))
+	}
+}
+
 func (m *Model) toggleSelectedTodoDone() string {
 	todo, ok := m.selectedTodo()
 	if !ok {
@@ -3897,6 +3945,12 @@ func (m *Model) cycleSelectedTodoPriority() string {
 }
 
 func (m *Model) updateSelectedTodo(uid string, update calendar.TodoUpdate) string {
+	for _, todo := range m.data.Todos {
+		if todo.UID == uid && !m.itemCalendarEditable(todo.Source, todo.Calendar, "tasks") {
+			m.readOnlyError(todo.Source, todo.Calendar)
+			return m.actionErr
+		}
+	}
 	if m.store != nil {
 		if err := m.store.UpdateTodo(uid, update); err != nil {
 			return err.Error()
@@ -3939,6 +3993,14 @@ func (m *Model) updateSelectedTodo(uid string, update calendar.TodoUpdate) strin
 }
 
 func (m *Model) openNewItem() tea.Cmd {
+	kind := "events"
+	if m.showTasksMode {
+		kind = "tasks"
+	}
+	if m.firstWritableCalendarKey(kind) == "" {
+		m.actionErr = "no writable calendar available"
+		return nil
+	}
 	if m.showTasksMode {
 		m.openTodoFormNew()
 		return m.todoForm.form.Init()
@@ -3980,7 +4042,11 @@ func (m *Model) openTodoFormEditSelected() bool {
 		return false
 	}
 	it := items[m.eventCursor]
-	if it.Todo == nil || it.IsFree || !m.itemCalendarEditable(it.Todo.Source, it.Todo.Calendar, "tasks") {
+	if it.Todo == nil || it.IsFree {
+		return false
+	}
+	if !m.itemCalendarEditable(it.Todo.Source, it.Todo.Calendar, "tasks") {
+		m.readOnlyError(it.Todo.Source, it.Todo.Calendar)
 		return false
 	}
 	td := *it.Todo
@@ -4087,7 +4153,11 @@ func (m *Model) openEventFormEditSelected() bool {
 }
 
 func (m *Model) openEventFormEdit(event *calendar.Event) bool {
-	if event == nil || !m.itemCalendarEditable(event.Source, event.Calendar, "events") {
+	if event == nil {
+		return false
+	}
+	if !m.itemCalendarEditable(event.Source, event.Calendar, "events") {
+		m.readOnlyError(event.Source, event.Calendar)
 		return false
 	}
 	m.eventForm = m.newEventFormState("edit", event.UID, *event)
@@ -4656,6 +4726,14 @@ func (m *Model) commitEventForm() error {
 
 func (m *Model) openDeleteConfirmForSelected() bool {
 	if m.store == nil {
+		items := m.agendaItems()
+		if m.eventCursor >= 0 && m.eventCursor < len(items) {
+			if it := items[m.eventCursor]; it.Event != nil {
+				m.readOnlyError(it.Event.Source, it.Event.Calendar)
+			} else if it.Todo != nil {
+				m.readOnlyError(it.Todo.Source, it.Todo.Calendar)
+			}
+		}
 		return false
 	}
 	items := m.agendaItems()
@@ -4692,6 +4770,7 @@ func (m *Model) openDeleteConfirm(event *calendar.Event, todo *calendar.Todo, re
 	if event != nil {
 		ev := *event
 		if !m.itemCalendarEditable(ev.Source, ev.Calendar, "events") {
+			m.readOnlyError(ev.Source, ev.Calendar)
 			return false
 		}
 		state.kind = "event"
@@ -4704,6 +4783,7 @@ func (m *Model) openDeleteConfirm(event *calendar.Event, todo *calendar.Todo, re
 	} else if todo != nil {
 		td := *todo
 		if !m.itemCalendarEditable(td.Source, td.Calendar, "tasks") {
+			m.readOnlyError(td.Source, td.Calendar)
 			return false
 		}
 		state.kind = "task"
