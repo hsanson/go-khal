@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,65 @@ func TestImportEventsBatchAddsAndUpdatesWithoutInput(t *testing.T) {
 	added, err := store.FindEvent("new@example.test")
 	if err != nil || added.Summary != "New" {
 		t.Fatalf("new event was not added: %+v, %v", added, err)
+	}
+}
+
+func TestImportEventsBatchRetainsEmbeddedTimezoneOnUpdate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "personal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := calendar.NewStore(&config.Config{Sources: []config.Source{{Path: dir, Types: []string{"events"}}}})
+	ds, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, time.October, 14, 11, 30, 0, 0, time.UTC)
+	if err := store.CreateEvent(ds.Calendars[0].Source, ds.Calendars[0].Name,
+		calendar.Event{UID: "existing@example", Start: start, End: start.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err = store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := calendar.ParseEvents(strings.NewReader(`BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Customized Time Zone
+BEGIN:DAYLIGHT
+DTSTART:20260329T030000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0200
+END:DAYLIGHT
+BEGIN:STANDARD
+DTSTART:20261025T020000
+TZOFFSETFROM:+0200
+TZOFFSETTO:+0100
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:existing@example
+DTSTART;TZID=Customized Time Zone:20261014T133000
+DTEND;TZID=Customized Time Zone:20261014T153000
+END:VEVENT
+END:VCALENDAR
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, updated, err := importEventsBatch(store, ds, imported, "")
+	if err != nil || updated != 1 {
+		t.Fatalf("import update: %d, %v", updated, err)
+	}
+	ev, err := store.FindEvent("existing@example")
+	if err != nil || !ev.Start.Equal(start) || ev.Timezone != "Customized Time Zone" {
+		t.Fatalf("updated event: %+v, %v", ev, err)
+	}
+	raw, err := os.ReadFile(ev.FilePath)
+	if err != nil || !strings.Contains(string(raw), "BEGIN:VTIMEZONE") ||
+		!strings.Contains(string(raw), "DTSTART;TZID=Customized Time Zone:20261014T133000") {
+		t.Fatalf("updated event lost timezone: %s, %v", raw, err)
 	}
 }
 

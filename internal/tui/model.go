@@ -4398,6 +4398,9 @@ func (m *Model) newEventFormState(mode, targetUID string, ev calendar.Event) *ev
 	if err != nil {
 		displayLocation = time.Local
 	}
+	if ev.Start.Location().String() == timezone {
+		displayLocation = ev.Start.Location()
+	}
 	fd := ev.Start.In(displayLocation)
 	td := ev.End.In(displayLocation)
 	if fd.IsZero() {
@@ -4908,6 +4911,10 @@ func parseEventFormTimes(s eventFormState) (time.Time, time.Time, error) {
 	}
 
 	loc, err := time.LoadLocation(s.timezone)
+	if s.targetEvent != nil && s.targetEvent.Start.Location().String() == s.timezone {
+		loc = s.targetEvent.Start.Location()
+		err = nil
+	}
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid timezone %q", s.timezone)
 	}

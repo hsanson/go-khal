@@ -112,21 +112,22 @@ func importEventsBatch(store *calendar.Store, ds calendar.Dataset, events []cale
 func eventUpdateFromImport(event calendar.Event) calendar.EventUpdate {
 	recurrence := event.Recurrence
 	return calendar.EventUpdate{
-		Summary:      &event.Summary,
-		Description:  &event.Description,
-		Location:     &event.Location,
-		URL:          &event.URL,
-		Organizer:    &event.Organizer,
-		Attendees:    &event.Attendees,
-		UserRSVP:     &event.UserRSVP,
-		Availability: &event.Availability,
-		Visibility:   &event.Visibility,
-		Recurrence:   &recurrence,
-		Alarms:       &event.Alarms,
-		Start:        &event.Start,
-		End:          &event.End,
-		Timezone:     &event.Timezone,
-		AllDay:       &event.AllDay,
+		Summary:           &event.Summary,
+		Description:       &event.Description,
+		Location:          &event.Location,
+		URL:               &event.URL,
+		Organizer:         &event.Organizer,
+		Attendees:         &event.Attendees,
+		UserRSVP:          &event.UserRSVP,
+		Availability:      &event.Availability,
+		Visibility:        &event.Visibility,
+		Recurrence:        &recurrence,
+		Alarms:            &event.Alarms,
+		Start:             &event.Start,
+		End:               &event.End,
+		Timezone:          &event.Timezone,
+		TimezoneComponent: event.TimezoneComponent,
+		AllDay:            &event.AllDay,
 	}
 }
 
