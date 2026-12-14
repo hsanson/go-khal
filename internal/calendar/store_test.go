@@ -905,7 +905,7 @@ END:VCALENDAR
 			continue
 		}
 		found = true
-		if got := ev.Start.Format("2006-01-02 15:04"); got != "2026-08-03 12:00" {
+		if got := ev.Start.UTC().Format("2006-01-02 15:04"); got != "2026-08-03 03:00" {
 			t.Fatalf("unexpected recovered override start: %s", got)
 		}
 		if !ev.Recurring {

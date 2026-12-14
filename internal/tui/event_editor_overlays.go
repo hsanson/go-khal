@@ -27,6 +27,10 @@ func (m *Model) openCustomEventEditor(key string) bool {
 		s.timeEditor = newTimeRangeEditor(s.fromTime, s.toTime)
 	case "timezone":
 		at, _ := time.Parse("2006-01-02 15:04", s.fromDate+" "+s.fromTime)
+		if s.targetEvent != nil && s.targetEvent.Start.Location().String() == s.timezone {
+			loc := s.targetEvent.Start.Location()
+			at = time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), 0, 0, loc)
+		}
 		s.searchPicker = newSearchPicker("Timezone", timezoneOptions(s.timezone, localIANATimezone(), at), s.timezone)
 	case "attendees-add":
 		s.searchPicker = newSearchPicker("Add attendee", m.attendeeSearchOptions(), "")
@@ -199,6 +203,9 @@ func eventFormTimezone(ev calendar.Event, mode string) (timezone string, local b
 	}
 	if ev.Timezone == "" || ev.Timezone == calendar.EventTimezoneUTC || ev.Timezone == calendar.EventTimezoneFloating {
 		return localTimezone, mode == "edit"
+	}
+	if ev.Start.Location().String() == ev.Timezone {
+		return ev.Timezone, false
 	}
 	if _, err := time.LoadLocation(ev.Timezone); err != nil {
 		return localTimezone, mode == "edit"

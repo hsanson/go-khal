@@ -1,37 +1,42 @@
 package calendar
 
-import "time"
+import (
+	"time"
+
+	"github.com/emersion/go-ical"
+)
 
 type Event struct {
-	UID           string
-	Summary       string
-	Description   string
-	Location      string
-	URL           string
-	Organizer     string
-	Status        string
-	RepeatPattern string
-	Attendees     []Attendee
-	UserRSVP      string
-	Availability  string
-	Visibility    string
-	Recurrence    *Recurrence
-	RecurrenceID  *time.Time
-	Alarms        []Alarm
-	Start         time.Time
-	End           time.Time
-	Timezone      string
-	AllDay        bool
-	Kind          string
-	Recurring     bool
-	HasAlarm      bool
-	Source        string
-	Calendar      string
-	CalendarDir   string
-	DisplayName   string
-	Color         string
-	Hidden        bool
-	FilePath      string
+	UID               string
+	Summary           string
+	Description       string
+	Location          string
+	URL               string
+	Organizer         string
+	Status            string
+	RepeatPattern     string
+	Attendees         []Attendee
+	UserRSVP          string
+	Availability      string
+	Visibility        string
+	Recurrence        *Recurrence
+	RecurrenceID      *time.Time
+	Alarms            []Alarm
+	Start             time.Time
+	End               time.Time
+	Timezone          string
+	TimezoneComponent *ical.Component
+	AllDay            bool
+	Kind              string
+	Recurring         bool
+	HasAlarm          bool
+	Source            string
+	Calendar          string
+	CalendarDir       string
+	DisplayName       string
+	Color             string
+	Hidden            bool
+	FilePath          string
 }
 
 type Attendee struct {
@@ -144,21 +149,22 @@ type TodoUpdate struct {
 }
 
 type EventUpdate struct {
-	Summary      *string
-	Description  *string
-	Location     *string
-	URL          *string
-	Organizer    *string
-	Attendees    *[]Attendee
-	UserRSVP     *string
-	Availability *string
-	Visibility   *string
-	Recurrence   **Recurrence
-	Alarms       *[]Alarm
-	Start        *time.Time
-	End          *time.Time
-	Timezone     *string
-	AllDay       *bool
+	Summary           *string
+	Description       *string
+	Location          *string
+	URL               *string
+	Organizer         *string
+	Attendees         *[]Attendee
+	UserRSVP          *string
+	Availability      *string
+	Visibility        *string
+	Recurrence        **Recurrence
+	Alarms            *[]Alarm
+	Start             *time.Time
+	End               *time.Time
+	Timezone          *string
+	TimezoneComponent *ical.Component
+	AllDay            *bool
 }
 
 type Contact struct {
