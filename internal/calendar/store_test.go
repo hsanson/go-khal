@@ -108,6 +108,63 @@ END:VCALENDAR
 	}
 }
 
+func TestStripDescriptionAltRep(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"folded name and quoted delimiters", "DESCRIPTION;X-KEEP=\"a;b:c\";ALT\r\n REP=\"data:text/html,%3C;\r\n\t%3E\";LANGUAGE=en:Hello caf\xc3\r\n \xa9\r\n",
+			"DESCRIPTION;X-KEEP=\"a;b:c\";LANGUAGE=en:Hello café\r\n"},
+		{"LF folding and case insensitive", "description;altrep=\"data:text/html,\n %3C\":notes\n",
+			"description:notes\n"},
+		{"other property", "X-NOTES;ALTREP=\"keep\":notes\r\n", "X-NOTES;ALTREP=\"keep\":notes\r\n"},
+		{"value contains parameter text", "DESCRIPTION:Keep ;ALTREP=\"data:text/html,foo\"\r\n",
+			"DESCRIPTION:Keep ;ALTREP=\"data:text/html,foo\"\r\n"},
+		{"unquoted value", "DESCRIPTION;ALTREP=data:text\r\n", "DESCRIPTION;ALTREP=data:text\r\n"},
+		{"malformed quoted value", "DESCRIPTION;ALTREP=\"data:text/html,missing:notes\r\n",
+			"DESCRIPTION;ALTREP=\"data:text/html,missing:notes\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(stripDescriptionAltRep([]byte(tc.raw))); got != tc.want {
+				t.Fatalf("filtered line = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadIgnoresAltRepButEditsPreserveIt(t *testing.T) {
+	store, _, calDir := testStore(t)
+	path := filepath.Join(calDir, "alternate.ics")
+	uri := "data:text/html," + strings.Repeat("%3C", 300)
+	raw := "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//go-khal test//EN\nBEGIN:VEVENT\nUID:alternate@example.test\n" +
+		"DTSTAMP:20261214T000000Z\nDTSTART:20261215T090000Z\nDTEND:20261215T100000Z\nSUMMARY:Original\n" +
+		"DESCRIPTION;X-KEEP=\"a;b:c\";ALTREP=\"" + uri + "\":Event notes\n" +
+		"LOCATION:Keep ;ALTREP=\"in the value\"\nEND:VEVENT\nBEGIN:VTODO\nUID:task@example.test\n" +
+		"DTSTAMP:20261214T000000Z\nSUMMARY:Task\nDESCRIPTION;ALTREP=\"" + uri + "\":Task notes\nEND:VTODO\nEND:VCALENDAR\n"
+	writeICSFile(t, path, raw)
+	before := readEventFile(t, path)
+
+	ds, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.Events) != 1 || ds.Events[0].Description != "Event notes" ||
+		ds.Events[0].Location != `Keep ;ALTREP="in the value"` ||
+		len(ds.Todos) != 1 || ds.Todos[0].Description != "Task notes" {
+		t.Fatalf("unexpected loaded data: events=%+v todos=%+v", ds.Events, ds.Todos)
+	}
+	if got := readEventFile(t, path); got != before {
+		t.Fatal("loading changed the source file")
+	}
+	summary := "Edited"
+	if err := store.UpdateEventScoped(ds.Events[0], EventUpdate{Summary: &summary}, EditRecurringAll); err != nil {
+		t.Fatal(err)
+	}
+	after := readEventFile(t, path)
+	if !strings.Contains(after, uri) || !strings.Contains(after, `ALTREP=`) {
+		t.Fatal("editing an unrelated field discarded ALTREP")
+	}
+}
+
 func TestEventMetadataRoundTrip(t *testing.T) {
 	store, _, _ := testStore(t)
 	start := time.Now().Truncate(time.Minute)

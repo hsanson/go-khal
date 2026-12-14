@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -235,14 +236,115 @@ func (s *Store) loadCalendarFolder(src calendarSource) ([]Event, []Todo, error) 
 	return events, todos, nil
 }
 
+// stripDescriptionAltRep removes unused alternate descriptions only from the
+// read-only load path; write paths decode the original file to preserve them.
+func stripDescriptionAltRep(raw []byte) []byte {
+	var out []byte
+	copied := 0
+	for start := 0; start < len(raw); {
+		end := start
+		for {
+			next := bytes.IndexByte(raw[end:], '\n')
+			if next < 0 {
+				end = len(raw)
+				break
+			}
+			end += next + 1
+			if end == len(raw) || (raw[end] != ' ' && raw[end] != '\t') {
+				break
+			}
+		}
+		// shortcut: folded property names pass through; handle them if they cause slow loads.
+		if end-start >= 12 && bytes.EqualFold(raw[start:start+11], []byte("DESCRIPTION")) && raw[start+11] == ';' {
+			if line, changed := stripDescriptionLineAltRep(raw[start:end]); changed {
+				if out == nil {
+					out = make([]byte, 0, len(raw))
+				}
+				out = append(out, raw[copied:start]...)
+				out = append(out, line...)
+				copied = end
+			}
+		}
+		start = end
+	}
+	if out == nil {
+		return raw
+	}
+	return append(out, raw[copied:]...)
+}
+
+func stripDescriptionLineAltRep(line []byte) ([]byte, bool) {
+	body := line
+	if bytes.HasSuffix(body, []byte("\r\n")) {
+		body = body[:len(body)-2]
+	} else if bytes.HasSuffix(body, []byte("\n")) {
+		body = body[:len(body)-1]
+	}
+	unfolded := make([]byte, 0, len(body))
+	for i := 0; i < len(body); i++ {
+		if body[i] == '\r' && i+2 < len(body) && body[i+1] == '\n' && (body[i+2] == ' ' || body[i+2] == '\t') {
+			i += 2
+			continue
+		}
+		if body[i] == '\n' && i+1 < len(body) && (body[i+1] == ' ' || body[i+1] == '\t') {
+			i++
+			continue
+		}
+		unfolded = append(unfolded, body[i])
+	}
+
+	colon, quoted := -1, false
+	for i, c := range unfolded {
+		if c == '"' {
+			quoted = !quoted
+		} else if c == ':' && !quoted {
+			colon = i
+			break
+		}
+	}
+	if colon < 0 {
+		return nil, false
+	}
+	kept := unfolded[:11]
+	removed := false
+	for at := 11; at < colon; {
+		if unfolded[at] != ';' {
+			return nil, false
+		}
+		end, quoted := at+1, false
+		for end < colon {
+			if unfolded[end] == '"' {
+				quoted = !quoted
+			} else if unfolded[end] == ';' && !quoted {
+				break
+			}
+			end++
+		}
+		if quoted {
+			return nil, false
+		}
+		param := unfolded[at+1 : end]
+		if len(param) >= 9 && bytes.EqualFold(param[:7], []byte("ALTREP=")) &&
+			param[7] == '"' && param[len(param)-1] == '"' && bytes.IndexByte(param[8:len(param)-1], '"') < 0 {
+			removed = true
+		} else {
+			kept = append(kept, unfolded[at:end]...)
+		}
+		at = end
+	}
+	if !removed {
+		return nil, false
+	}
+	kept = append(kept, unfolded[colon:]...)
+	return append(kept, line[len(body):]...), true
+}
+
 func (s *Store) loadICSFile(src calendarSource, filePath string) ([]Event, []Todo, error) {
-	f, err := os.Open(filePath)
+	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = f.Close() }()
-
-	dec := ical.NewDecoder(f)
+	dec := ical.NewDecoder(bytes.NewReader(stripDescriptionAltRep(raw)))
 
 	var eventComponents []*ical.Component
 	var timezoneComponents []*ical.Component
