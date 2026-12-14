@@ -21,9 +21,11 @@ import (
 const propGoKhalRSVP = "X-GO-KHAL-RSVP"
 
 type calendarSource struct {
-	sourceName string
-	calendar   Calendar
-	location   *time.Location
+	sourceName        string
+	calendar          Calendar
+	location          *time.Location
+	timezone          string
+	timezoneComponent *ical.Component
 }
 
 type Store struct {
@@ -61,32 +63,7 @@ func ParseEvents(r io.Reader) ([]Event, error) {
 		}
 		components = append(components, cal.Children...)
 	}
-	fixedZones := make(map[string]*time.Location)
-	for _, comp := range components {
-		if comp == nil || comp.Name != ical.CompTimezone {
-			continue
-		}
-		tzid, _ := comp.Props.Text(ical.PropTimezoneID)
-		var offset string
-		for _, rule := range comp.Children {
-			if rule == nil || (rule.Name != ical.CompTimezoneStandard && rule.Name != ical.CompTimezoneDaylight) {
-				continue
-			}
-			prop := rule.Props.Get(ical.PropTimezoneOffsetTo)
-			if prop == nil || prop.Value == "" || (offset != "" && prop.Value != offset) {
-				offset = ""
-				break
-			}
-			offset = prop.Value
-		}
-		if tzid != "" && offset != "" {
-			if parsed, err := time.Parse("-0700", offset); err == nil {
-				_, seconds := parsed.Zone()
-				fixedZones[tzid] = time.FixedZone(tzid, seconds)
-			}
-		}
-	}
-
+	zones := embeddedTimezones(components, timezoneHorizon(components, nil))
 	masters := make([]*ical.Component, 0, len(components))
 	seen := map[string]bool{}
 	for _, comp := range components {
@@ -94,10 +71,7 @@ func ParseEvents(r io.Reader) ([]Event, error) {
 			continue
 		}
 		uid, _ := comp.Props.Text(ical.PropUID)
-		if strings.TrimSpace(uid) == "" {
-			continue
-		}
-		if comp.Props.Get(ical.PropRecurrenceID) != nil {
+		if strings.TrimSpace(uid) == "" || comp.Props.Get(ical.PropRecurrenceID) != nil {
 			continue
 		}
 		if !seen[uid] {
@@ -105,36 +79,15 @@ func ParseEvents(r io.Reader) ([]Event, error) {
 			seen[uid] = true
 		}
 	}
-
 	parser := NewStore(config.Default())
-	src := calendarSource{location: time.Local}
 	events := make([]Event, 0, len(masters))
 	for _, comp := range masters {
 		uid, _ := comp.Props.Text(ical.PropUID)
-		for _, name := range []string{ical.PropDateTimeStart, ical.PropDateTimeEnd} {
-			prop := comp.Props.Get(name)
-			if prop == nil {
-				continue
-			}
-			tzid := prop.Params.Get(ical.ParamTimezoneID)
-			if tzid == "" {
-				continue
-			}
-			if _, err := time.LoadLocation(tzid); err == nil {
-				continue
-			}
-			zone := fixedZones[tzid]
-			if zone == nil {
-				return nil, fmt.Errorf("event %q: unsupported time zone %q", uid, tzid)
-			}
-			instant, err := time.ParseInLocation("20060102T150405", prop.Value, zone)
-			if err != nil {
-				return nil, fmt.Errorf("event %q %s: %w", uid, name, err)
-			}
-			prop.Params.Del(ical.ParamTimezoneID)
-			prop.SetDateTime(instant.UTC())
+		clean, src, err := customEventSource(comp, calendarSource{location: time.Local}, zones)
+		if err != nil {
+			return nil, fmt.Errorf("event %q: %w", uid, err)
 		}
-		parsed := parser.componentToEvents(comp, src, "", nil, true)
+		parsed := parser.componentToEvents(clean, src, "", nil, true)
 		if len(parsed) > 0 {
 			events = append(events, parsed[0])
 		}
@@ -292,6 +245,7 @@ func (s *Store) loadICSFile(src calendarSource, filePath string) ([]Event, []Tod
 	dec := ical.NewDecoder(f)
 
 	var eventComponents []*ical.Component
+	var timezoneComponents []*ical.Component
 	var allTodos []Todo
 	for {
 		cal, err := dec.Decode()
@@ -303,6 +257,8 @@ func (s *Store) loadICSFile(src calendarSource, filePath string) ([]Event, []Tod
 		}
 		for _, child := range cal.Children {
 			switch child.Name {
+			case ical.CompTimezone:
+				timezoneComponents = append(timezoneComponents, child)
 			case ical.CompEvent:
 				if src.calendar.Supports("events") {
 					eventComponents = append(eventComponents, child)
@@ -318,17 +274,28 @@ func (s *Store) loadICSFile(src calendarSource, filePath string) ([]Event, []Tod
 		}
 	}
 
-	allEvents := s.componentsToEvents(eventComponents, src, filePath)
-	return allEvents, allTodos, nil
+	zones := embeddedTimezones(timezoneComponents, timezoneHorizon(eventComponents, s.rangeEnd))
+	sources := make(map[*ical.Component]calendarSource, len(eventComponents))
+	prepared := make([]*ical.Component, 0, len(eventComponents))
+	for _, comp := range eventComponents {
+		clean, eventSrc, err := customEventSource(comp, src, zones)
+		if err != nil {
+			continue
+		}
+		prepared = append(prepared, clean)
+		sources[clean] = eventSrc
+	}
+	return s.componentsToEvents(prepared, sources, filePath), allTodos, nil
 }
 
-func (s *Store) componentsToEvents(comps []*ical.Component, src calendarSource, filePath string) []Event {
+func (s *Store) componentsToEvents(comps []*ical.Component, sources map[*ical.Component]calendarSource, filePath string) []Event {
 	exdatesByUID := map[string][]time.Time{}
 	masterRecurrenceByUID := map[string]*Recurrence{}
 	masterRepeatPatternByUID := map[string]string{}
 	masterRSVPByUID := map[string]string{}
 	rangesByUID := map[string][]*ical.Component{}
 	for _, comp := range comps {
+		src := sources[comp]
 		uid, _ := comp.Props.Text(ical.PropUID)
 		if uid == "" {
 			continue
@@ -352,14 +319,15 @@ func (s *Store) componentsToEvents(comps []*ical.Component, src calendarSource, 
 	}
 	for uid := range rangesByUID {
 		sort.Slice(rangesByUID[uid], func(i, j int) bool {
-			left, _ := rangesByUID[uid][i].Props.DateTime(ical.PropRecurrenceID, src.location)
-			right, _ := rangesByUID[uid][j].Props.DateTime(ical.PropRecurrenceID, src.location)
+			left, _ := rangesByUID[uid][i].Props.DateTime(ical.PropRecurrenceID, sources[rangesByUID[uid][i]].location)
+			right, _ := rangesByUID[uid][j].Props.DateTime(ical.PropRecurrenceID, sources[rangesByUID[uid][j]].location)
 			return left.Before(right)
 		})
 	}
 
 	var out []Event
 	for _, comp := range comps {
+		src := sources[comp]
 		uid, _ := comp.Props.Text(ical.PropUID)
 		status, _ := comp.Props.Text(ical.PropStatus)
 		if strings.EqualFold(status, "CANCELLED") {
@@ -501,6 +469,9 @@ func (s *Store) componentToEvents(comp *ical.Component, src calendarSource, file
 	allDay := eventPropsAllDay(comp.Props)
 	timezone := eventPropsTimezone(comp.Props)
 	recurring := comp.Props.Get(ical.PropRecurrenceRule) != nil || len(comp.Props.Values(ical.PropRecurrenceDates)) > 0
+	if src.timezone != "" {
+		timezone = src.timezone
+	}
 	hasAlarm := false
 	for _, child := range comp.Children {
 		if child != nil && child.Name == ical.CompAlarm {
@@ -509,31 +480,32 @@ func (s *Store) componentToEvents(comp *ical.Component, src calendarSource, file
 		}
 	}
 	base := Event{
-		UID:           uid,
-		Summary:       emptyDefault(summary, "(untitled event)"),
-		Description:   desc,
-		Location:      location,
-		URL:           urlText,
-		Organizer:     organizer,
-		Status:        status,
-		RepeatPattern: repeatPattern,
-		Attendees:     attendees,
-		UserRSVP:      userRSVP,
-		Availability:  availability,
-		Visibility:    visibility,
-		Recurrence:    recurrence,
-		Alarms:        alarms,
-		AllDay:        allDay,
-		Timezone:      timezone,
-		Recurring:     recurring || recurrence != nil || forceSingle,
-		HasAlarm:      hasAlarm || len(alarms) > 0,
-		Source:        src.sourceName,
-		Calendar:      src.calendar.Name,
-		CalendarDir:   src.calendar.Path,
-		DisplayName:   src.calendar.DisplayName,
-		Color:         src.calendar.Color,
-		Hidden:        src.calendar.Hidden,
-		FilePath:      filePath,
+		UID:               uid,
+		Summary:           emptyDefault(summary, "(untitled event)"),
+		Description:       desc,
+		Location:          location,
+		URL:               urlText,
+		Organizer:         organizer,
+		Status:            status,
+		RepeatPattern:     repeatPattern,
+		Attendees:         attendees,
+		UserRSVP:          userRSVP,
+		Availability:      availability,
+		Visibility:        visibility,
+		Recurrence:        recurrence,
+		Alarms:            alarms,
+		AllDay:            allDay,
+		Timezone:          timezone,
+		TimezoneComponent: src.timezoneComponent,
+		Recurring:         recurring || recurrence != nil || forceSingle,
+		HasAlarm:          hasAlarm || len(alarms) > 0,
+		Source:            src.sourceName,
+		Calendar:          src.calendar.Name,
+		CalendarDir:       src.calendar.Path,
+		DisplayName:       src.calendar.DisplayName,
+		Color:             src.calendar.Color,
+		Hidden:            src.calendar.Hidden,
+		FilePath:          filePath,
 	}
 
 	if !recurring || forceSingle {
@@ -1611,17 +1583,25 @@ func (s *Store) CreateEvent(sourceName, calendarName string, e Event) error {
 	newCal.Props.SetText(ical.PropCalendarScale, "GREGORIAN")
 	newCal.Props.SetText(ical.PropMethod, "PUBLISH")
 	newCal.Children = append(newCal.Children, comp)
+	if e.TimezoneComponent != nil {
+		newCal.Children = append(newCal.Children, cloneComponent(e.TimezoneComponent))
+	}
 
 	filePath := filepath.Join(cal.Path, url.PathEscape(e.UID)+".ics")
-	f, err := os.Create(filePath)
+	f, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return fmt.Errorf("create event file: %w", err)
 	}
 	if err := ical.NewEncoder(f).Encode(newCal); err != nil {
 		_ = f.Close()
+		_ = os.Remove(filePath)
 		return fmt.Errorf("encode event: %w", err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(filePath)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) UpdateEvent(uid string, update EventUpdate) error {
@@ -1638,6 +1618,28 @@ func (s *Store) UpdateEventScoped(ev Event, update EventUpdate, scope EditRecurr
 	}
 	if err := s.ensureCalendarWritable(ev.Source, ev.Calendar, "events"); err != nil {
 		return err
+	}
+	if ev.TimezoneComponent != nil && (update.Timezone == nil || *update.Timezone == ev.Timezone) &&
+		(update.AllDay == nil || !*update.AllDay) && (update.Start != nil || update.End != nil) {
+		year := time.Now().Year() + 3
+		for _, value := range []*time.Time{update.Start, update.End} {
+			if value != nil && value.Year()+3 > year {
+				year = value.Year() + 3
+			}
+		}
+		zone, err := embeddedLocation(ev.TimezoneComponent, ev.Timezone,
+			time.Date(year, time.December, 31, 23, 59, 59, 0, time.UTC))
+		if err != nil {
+			return fmt.Errorf("time zone %q: %w", ev.Timezone, err)
+		}
+		update.Start, err = resolveEmbeddedTime(update.Start, zone, ev.Timezone)
+		if err != nil {
+			return err
+		}
+		update.End, err = resolveEmbeddedTime(update.End, zone, ev.Timezone)
+		if err != nil {
+			return err
+		}
 	}
 	if s.EventUserRole(ev) == EventUserRoleAttendee {
 		return s.updateAttendeeEventScoped(ev, s.attendeeScopedEventUpdate(ev, update), scope)
@@ -1911,6 +1913,9 @@ func (s *Store) updateEventAll(ev Event, update EventUpdate) error {
 	}
 	base := eventBaseFromComponent(master, ev, ev.Start.Location())
 	update = eventUpdateRelativeToMaster(ev, base, update)
+	if update.TimezoneComponent != nil {
+		replaceEventTimezone(cal, update.TimezoneComponent)
+	}
 	applyEventUpdateToComponent(master, base, update)
 	if update.UserRSVP != nil {
 		for _, child := range cal.Children {
@@ -1920,7 +1925,7 @@ func (s *Store) updateEventAll(ev Event, update EventUpdate) error {
 		}
 	}
 	if update.Recurrence != nil && *update.Recurrence == nil {
-		cal.Children = removeEventOverrides(cal.Children, ev.UID)
+		cal.Children = removeEventOverrides(cal.Children, ev.UID, ev.Start.Location())
 	}
 	return writeCalendarFile(ev.FilePath, cal)
 }
@@ -2045,10 +2050,10 @@ func eventBaseFromComponent(comp *ical.Component, fallback Event, loc *time.Loca
 	} else if u, err := comp.Props.URI(ical.PropURL); err == nil && u != nil {
 		base.URL = u.String()
 	}
-	if start, err := comp.Props.DateTime(ical.PropDateTimeStart, loc); err == nil && !start.IsZero() {
+	if start, err := eventDateTime(comp.Props.Get(ical.PropDateTimeStart), loc); err == nil && !start.IsZero() {
 		base.Start = start.In(loc)
 	}
-	if end, err := comp.Props.DateTime(ical.PropDateTimeEnd, loc); err == nil && !end.IsZero() {
+	if end, err := eventDateTime(comp.Props.Get(ical.PropDateTimeEnd), loc); err == nil && !end.IsZero() {
 		base.End = end.In(loc)
 	}
 	base.AllDay = eventPropsAllDay(comp.Props)
@@ -2059,11 +2064,11 @@ func eventBaseFromComponent(comp *ical.Component, fallback Event, loc *time.Loca
 
 func eventUpdateRelativeToMaster(selected, master Event, update EventUpdate) EventUpdate {
 	if update.Start != nil {
-		start := master.Start.Add(update.Start.Sub(selected.Start))
+		start := update.Start.Add(master.Start.Sub(selected.Start))
 		update.Start = &start
 	}
 	if update.End != nil {
-		end := master.End.Add(update.End.Sub(selected.End))
+		end := update.End.Add(master.End.Sub(selected.End))
 		update.End = &end
 	}
 	return update
@@ -2079,8 +2084,16 @@ func splitEventRecurrence(master *ical.Component, boundary time.Time, loc *time.
 		return future
 	}
 	if opt.Count > 0 {
-		set, setErr := master.RecurrenceSet(loc)
-		masterStart, startErr := master.Props.DateTime(ical.PropDateTimeStart, loc)
+		clean := cloneComponent(master)
+		for _, name := range []string{ical.PropDateTimeStart, ical.PropExceptionDates, ical.PropRecurrenceDates} {
+			for i := range clean.Props[name] {
+				if clean.Props[name][i].Params.Get(ical.ParamTimezoneID) == loc.String() {
+					clean.Props[name][i].Params.Del(ical.ParamTimezoneID)
+				}
+			}
+		}
+		set, setErr := clean.RecurrenceSet(loc)
+		masterStart, startErr := eventDateTime(master.Props.Get(ical.PropDateTimeStart), loc)
 		if setErr == nil && startErr == nil {
 			before := len(set.Between(masterStart, boundary.Add(-time.Nanosecond), true))
 			opt.Count = before
@@ -2415,11 +2428,23 @@ func eventRecurrenceID(comp *ical.Component, loc *time.Location) (time.Time, boo
 	if loc == nil {
 		loc = time.Local
 	}
-	rid, err := comp.Props.DateTime(ical.PropRecurrenceID, loc)
+	rid, err := eventDateTime(comp.Props.Get(ical.PropRecurrenceID), loc)
 	if err != nil || rid.IsZero() {
 		return time.Time{}, false
 	}
 	return rid.In(loc), true
+}
+
+func eventDateTime(prop *ical.Prop, loc *time.Location) (time.Time, error) {
+	if prop == nil {
+		return time.Time{}, nil
+	}
+	if loc != nil && prop.Params.Get(ical.ParamTimezoneID) == loc.String() {
+		copy := *prop
+		copy.Params = make(ical.Params)
+		return copy.DateTime(loc)
+	}
+	return prop.DateTime(loc)
 }
 
 func setRecurrenceID(comp *ical.Component, start time.Time, allDay bool, timezone string) {
@@ -2469,7 +2494,7 @@ func sameOccurrence(a, b time.Time, allDay bool) bool {
 	return a.Equal(b)
 }
 
-func removeEventOverrides(children []*ical.Component, uid string) []*ical.Component {
+func removeEventOverrides(children []*ical.Component, uid string, loc *time.Location) []*ical.Component {
 	out := children[:0]
 	for _, child := range children {
 		if child == nil || child.Name != ical.CompEvent {
@@ -2478,7 +2503,7 @@ func removeEventOverrides(children []*ical.Component, uid string) []*ical.Compon
 		}
 		entryUID, _ := child.Props.Text(ical.PropUID)
 		if entryUID == uid {
-			if _, hasRID := eventRecurrenceID(child, time.Local); hasRID {
+			if _, hasRID := eventRecurrenceID(child, loc); hasRID {
 				continue
 			}
 		}
@@ -2650,15 +2675,39 @@ func readCalendarFile(path string) (*ical.Calendar, error) {
 }
 
 func writeCalendarFile(path string, cal *ical.Calendar) error {
-	out, err := os.Create(path)
+	if cal.Props.Get(ical.PropProductID) == nil {
+		cal.Props.SetText(ical.PropProductID, "-//go-khal//EN")
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(path), ".go-khal-*.ics")
 	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(out.Name()) }()
+	if info, err := os.Stat(path); err == nil {
+		if err := out.Chmod(info.Mode().Perm()); err != nil {
+			_ = out.Close()
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		_ = out.Close()
 		return err
 	}
 	if err := ical.NewEncoder(out).Encode(cal); err != nil {
 		_ = out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), path)
 }
 
 func moveCalendarComponents(sourcePath, targetDir, componentName, uid string) error {
@@ -2710,6 +2759,25 @@ func moveCalendarComponents(sourcePath, targetDir, componentName, uid string) er
 		return err
 	}
 	targetCal.Children = append(targetCal.Children, moved...)
+	if componentName == ical.CompEvent {
+		for _, child := range moved {
+			start := child.Props.Get(ical.PropDateTimeStart)
+			if start == nil || start.Params.Get(ical.ParamTimezoneID) == "" {
+				continue
+			}
+			id := start.Params.Get(ical.ParamTimezoneID)
+			for _, zone := range sourceCal.Children {
+				if zone == nil || zone.Name != ical.CompTimezone {
+					continue
+				}
+				zoneID, _ := zone.Props.Text(ical.PropTimezoneID)
+				if zoneID == id {
+					replaceEventTimezone(targetCal, zone)
+					break
+				}
+			}
+		}
+	}
 	if err := writeCalendarFile(targetPath, targetCal); err != nil {
 		return err
 	}
@@ -2824,6 +2892,9 @@ func eventTimeInTimezone(value time.Time, timezone string) time.Time {
 		return value.UTC()
 	}
 	if strings.EqualFold(timezone, EventTimezoneFloating) {
+		return value
+	}
+	if value.Location().String() == timezone {
 		return value
 	}
 	loc, err := time.LoadLocation(timezone)

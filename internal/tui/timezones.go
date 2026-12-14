@@ -146,7 +146,7 @@ func timezoneOptions(current, local string, eventTime time.Time) []searchOption 
 		if name == "" || seen[name] {
 			continue
 		}
-		if _, err := time.LoadLocation(name); err != nil {
+		if _, err := time.LoadLocation(name); err != nil && (name != current || eventTime.Location().String() != name) {
 			continue
 		}
 		seen[name] = true
@@ -159,6 +159,10 @@ func timezoneOptions(current, local string, eventTime time.Time) []searchOption 
 }
 
 func timezoneLabel(name string, eventTime time.Time) string {
+	if eventTime.Location().String() == name {
+		_, offset := eventTime.Zone()
+		return fmt.Sprintf("%s  (%s)", name, formatTimezoneOffset(offset))
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return name

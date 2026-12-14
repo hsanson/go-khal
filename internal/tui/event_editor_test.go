@@ -575,6 +575,34 @@ func TestTimezoneLabelUsesEventDateOffset(t *testing.T) {
 	}
 }
 
+func TestEventFormKeepsEmbeddedTimezone(t *testing.T) {
+	loc := time.FixedZone("Customized Time Zone", 2*60*60)
+	start := time.Date(2026, time.October, 14, 13, 30, 0, 0, loc)
+	ev := calendar.Event{Start: start, End: start.Add(2 * time.Hour), Timezone: loc.String()}
+	zone, local := eventFormTimezone(ev, "edit")
+	if zone != loc.String() || local {
+		t.Fatalf("embedded timezone selection = %q, %t", zone, local)
+	}
+	s := eventFormState{
+		fromDate: "2026-10-14", fromTime: "14:30",
+		toDate: "2026-10-14", toTime: "16:30",
+		timezone: zone, targetEvent: &ev,
+	}
+	parsed, _, err := parseEventFormTimes(s)
+	if err != nil || !parsed.Equal(start.Add(time.Hour)) {
+		t.Fatalf("embedded timezone edit = %s, %v", parsed, err)
+	}
+	found := false
+	for _, option := range timezoneOptions(zone, "UTC", start) {
+		if option.value == zone && strings.Contains(option.label, "UTC+02:00") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("embedded timezone missing from editor options")
+	}
+}
+
 func TestEventEditorCyclesCalendarWithoutOpeningPopup(t *testing.T) {
 	calendars := []calendar.Calendar{
 		{Source: "src", Name: "one"},
