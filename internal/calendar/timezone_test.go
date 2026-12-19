@@ -3,6 +3,7 @@ package calendar
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,96 @@ DTSTAMP:20261005T091610Z
 END:VEVENT
 END:VCALENDAR
 `
+
+const exchangePlaceholderTimezoneEvent = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Customized Time Zone
+BEGIN:STANDARD
+DTSTART:16010101T030000
+TZOFFSETFROM:+0200
+TZOFFSETTO:+0100
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T020000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0200
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:test@example
+SUMMARY:Lunch
+DTSTART;TZID=Customized Time Zone:20261214T133000
+DTEND;TZID=Customized Time Zone:20261214T153000
+DTSTAMP:20261005T091610Z
+END:VEVENT
+END:VCALENDAR
+`
+
+func TestExchangePlaceholderTimezoneLoadsImportsAndPreservesEdits(t *testing.T) {
+	want := time.Date(2026, time.December, 14, 12, 30, 0, 0, time.UTC)
+	events, err := ParseEvents(strings.NewReader(exchangePlaceholderTimezoneEvent))
+	if err != nil || len(events) != 1 || !events[0].Start.Equal(want) {
+		t.Fatalf("import parsing: %+v, %v", events, err)
+	}
+	store, _, calDir := testStore(t)
+	path := filepath.Join(calDir, "test@example.ics")
+	if err := os.WriteFile(path, []byte(exchangePlaceholderTimezoneEvent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := store.Load()
+	if err != nil || len(ds.Events) != 1 || !ds.Events[0].Start.Equal(want) {
+		t.Fatalf("calendar load: %+v, %v", ds, err)
+	}
+	preserved := func() {
+		t.Helper()
+		cal, err := readCalendarFile(path)
+		if err != nil || len(cal.Children) == 0 || !reflect.DeepEqual(cal.Children[0], events[0].TimezoneComponent) {
+			t.Fatalf("edit changed original VTIMEZONE: %v", err)
+		}
+	}
+	summary := "Updated"
+	if err := store.UpdateEvent(ds.Events[0].UID, EventUpdate{Summary: &summary}); err != nil {
+		t.Fatal(err)
+	}
+	preserved()
+	later := time.Date(2026, time.December, 14, 14, 30, 0, 0, ds.Events[0].Start.Location())
+	if err := store.UpdateEvent(ds.Events[0].UID, EventUpdate{Start: &later}); err != nil {
+		t.Fatal(err)
+	}
+	preserved()
+	if raw := readEventFile(t, path); !strings.Contains(raw, "DTSTART;TZID=Customized Time Zone:20261214T143000") {
+		t.Fatalf("time edit changed wall time:\n%s", raw)
+	}
+}
+
+func TestExchangePlaceholderTimezoneRecursAcrossDST(t *testing.T) {
+	raw := strings.ReplaceAll(exchangePlaceholderTimezoneEvent, "20261214T", "20260322T")
+	raw = strings.Replace(raw, "DTSTAMP:20261005T091610Z", "RRULE:FREQ=WEEKLY;COUNT=3\nDTSTAMP:20261005T091610Z", 1)
+	store, _, calDir := testStore(t)
+	if err := os.WriteFile(filepath.Join(calDir, "dst.ics"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := store.Load()
+	if err != nil || len(ds.Events) != 3 {
+		t.Fatalf("recurring calendar load: %+v, %v", ds, err)
+	}
+	for i, utcHour := range []int{12, 11, 11} {
+		ev := ds.Events[i]
+		if ev.Start.UTC().Hour() != utcHour || ev.Start.Hour() != 13 || ev.Timezone != "Customized Time Zone" {
+			t.Fatalf("occurrence %d = %s (%s)", i, ev.Start, ev.Timezone)
+		}
+	}
+}
+
+func TestCustomizedTimezoneRejectsConflictingObservances(t *testing.T) {
+	raw := strings.Replace(customizedTimezoneEvent, "DTSTART:20261025T020000", "DTSTART:20260329T040000", 1)
+	if _, err := ParseEvents(strings.NewReader(raw)); err == nil || !strings.Contains(err.Error(), `unsupported time zone "Customized Time Zone"`) {
+		t.Fatalf("conflicting observances error = %v", err)
+	}
+}
 
 func TestFailedCalendarWritePreservesOriginal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "event.ics")
