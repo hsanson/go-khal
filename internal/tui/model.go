@@ -46,7 +46,6 @@ type Model struct {
 	deleteConfirm         *deleteConfirmState
 	showHelpOverlay       bool
 	actionErr             string
-	actionNotice          string
 	urlPicker             *urlPicker
 	videoCallCopyURL      string
 	videoCallCopyFailed   bool
@@ -323,13 +322,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actionErr = ""
 		}
 		return m, nil
-	case keyboardURLCopiedMsg:
-		if msg.err != nil {
-			m.actionErr = fmt.Sprintf("copy URL: %v", msg.err)
-		} else {
-			m.actionNotice = "Copied URL"
-		}
-		return m, nil
 	case videoCallCopiedMsg:
 		if msg.id != m.videoCallCopyStatusID {
 			return m, nil
@@ -395,7 +387,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateMouse(tea.MouseEvent(msg))
 	case tea.KeyMsg:
 		m.actionErr = ""
-		m.actionNotice = ""
 		key := msg.String()
 		if m.urlPicker != nil {
 			return m, m.updateURLPicker(msg)
@@ -838,8 +829,6 @@ func (m Model) renderMainPanel(width, panelHeight int) string {
 	}
 	if strings.TrimSpace(m.actionErr) != "" {
 		header = lipgloss.JoinVertical(lipgloss.Left, header, m.styles.Error.Render("Error: "+m.actionErr))
-	} else if m.actionNotice != "" {
-		header = lipgloss.JoinVertical(lipgloss.Left, header, m.styles.Subtle.Render(m.actionNotice))
 	}
 	agenda := m.renderPane(lipgloss.JoinVertical(lipgloss.Left, header, "", top), width, topHeight, paneAgenda)
 
@@ -2875,7 +2864,7 @@ const detailActionGap = "  "
 func (m Model) locationDetailLines(location string, width, firstLine int) ([]string, []detailActionHit) {
 	return m.webLinkDetailLines(
 		"", "Location", " Open", location, emptyDefault(location, "-"),
-		m.locationCopyValue == location, m.locationCopyFailed,
+		m.locationCopyValue, m.locationCopyFailed,
 		mouseLocationOpen, mouseLocationCopy, width, firstLine,
 	)
 }
@@ -2883,14 +2872,14 @@ func (m Model) locationDetailLines(location string, width, firstLine int) ([]str
 func (m Model) urlDetailLines(value string, width, firstLine int) ([]string, []detailActionHit) {
 	return m.webLinkDetailLines(
 		"", "URL", " Open", value, value,
-		m.urlFieldCopyValue == value, m.urlFieldCopyFailed,
+		m.urlFieldCopyValue, m.urlFieldCopyFailed,
 		mouseEventURLOpen, mouseEventURLCopy, width, firstLine,
 	)
 }
 
 func (m Model) webLinkDetailLines(
 	glyph, label, openLabel, value, displayValue string,
-	copied, copyFailed bool,
+	copiedValue string, copyFailed bool,
 	openKind, copyKind mouseTarget,
 	width, firstLine int,
 ) ([]string, []detailActionHit) {
@@ -2904,7 +2893,7 @@ func (m Model) webLinkDetailLines(
 	openButton := m.styles.PrimaryButton.Render(openLabel)
 	copyLabel := " Copy"
 	copyStyle := m.styles.SecondaryButton
-	if copied {
+	if copiedValue != "" && (copiedValue == value || copiedValue == targetURL) {
 		if copyFailed {
 			copyLabel = " Copy Failed"
 			copyStyle = m.styles.DangerButton

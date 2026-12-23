@@ -285,8 +285,12 @@ func TestKeyboardURLPickerNavigationAndCancel(t *testing.T) {
 				}
 			}
 			updated, cmd = pickerModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
-			if cmd == nil || updated.(Model).urlPicker != nil || updated.(Model).focusedPane != pane {
+			selected := updated.(Model)
+			if cmd == nil || selected.urlPicker != nil || selected.focusedPane != pane {
 				t.Fatalf("%c in pane %d did not select and close chooser", key, pane)
+			}
+			if key == 'y' && (selected.locationCopyStatusID != 1 || selected.urlFieldCopyStatusID != 0) {
+				t.Fatalf("y in pane %d did not copy the selected Location URL", pane)
 			}
 			for _, cancel := range []string{"esc", "q"} {
 				updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
@@ -300,16 +304,16 @@ func TestKeyboardURLPickerNavigationAndCancel(t *testing.T) {
 	}
 }
 
-func TestKeyboardURLNoTargetShowsNotice(t *testing.T) {
+func TestKeyboardURLNoTargetIsInert(t *testing.T) {
 	m := NewModel(&config.Config{}, calendar.Dataset{}, nil)
 	for _, pane := range []workspacePane{paneAgenda, paneDetails} {
 		for _, key := range []rune{'o', 'y'} {
 			m.focusedPane = pane
 			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
 			next := updated.(Model)
-			if cmd != nil || next.actionNotice != "No URLs" || next.urlPicker != nil ||
-				!strings.Contains(ansi.Strip(next.View()), "No URLs") {
-				t.Fatalf("%c in empty pane %d did not show No URLs", key, pane)
+			if cmd != nil || next.urlPicker != nil || next.actionErr != "" ||
+				strings.Contains(ansi.Strip(next.View()), "No URLs") {
+				t.Fatalf("%c in empty pane %d changed the view or started an action", key, pane)
 			}
 		}
 	}
@@ -334,16 +338,63 @@ func TestKeyboardURLNoTargetShowsNotice(t *testing.T) {
 }
 
 func TestKeyboardURLCopyFeedback(t *testing.T) {
-	m := NewModel(&config.Config{}, calendar.Dataset{}, nil)
-	updated, _ := m.Update(keyboardURLCopiedMsg{})
-	next := updated.(Model)
-	if next.actionNotice != "Copied URL" {
-		t.Fatalf("copy notice = %q", next.actionNotice)
-	}
-	updated, _ = m.Update(keyboardURLCopiedMsg{err: errors.New("clipboard unavailable")})
-	next = updated.(Model)
-	if next.actionErr != "copy URL: clipboard unavailable" {
-		t.Fatalf("copy error = %q", next.actionErr)
+	now := time.Now()
+	cal := calendar.Calendar{Source: "local", Name: "personal"}
+	for _, tc := range []struct {
+		name   string
+		event  calendar.Event
+		status func(Model, string, error) tea.Msg
+	}{
+		{
+			name:  "URL field with prose",
+			event: calendar.Event{URL: "Primary https://example.test/place"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return urlFieldCopiedMsg{id: m.urlFieldCopyStatusID, value: url, err: err}
+			},
+		},
+		{
+			name:  "Location with prose",
+			event: calendar.Event{Location: "Room https://maps.example.test/place"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return locationCopiedMsg{id: m.locationCopyStatusID, value: url, err: err}
+			},
+		},
+		{
+			name:  "video call",
+			event: calendar.Event{Description: "Join https://zoom.us/j/123456789"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return videoCallCopiedMsg{id: m.videoCallCopyStatusID, url: url, err: err}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := tc.event
+			ev.UID, ev.Source, ev.Calendar = "event", cal.Source, cal.Name
+			ev.Start, ev.End = now, now.Add(time.Hour)
+			m := NewModel(&config.Config{}, calendar.Dataset{
+				Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{ev},
+			}, nil)
+			choice := m.selectedURLs()
+			if len(choice) != 1 {
+				t.Fatalf("URL choices = %#v, want one", choice)
+			}
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			next := updated.(Model)
+			if cmd == nil {
+				t.Fatal("keyboard copy did not start")
+			}
+			updated, tick := next.Update(tc.status(next, choice[0].url, nil))
+			next = updated.(Model)
+			rendered := next.renderEventDetailsFor(ev, 100, 100)
+			if tick == nil || !strings.Contains(rendered, " Copied") || strings.Contains(next.View(), "Copied URL") {
+				t.Fatalf("keyboard copy did not update only its button:\n%s", rendered)
+			}
+			updated, tick = next.Update(tc.status(next, choice[0].url, errors.New("clipboard unavailable")))
+			next = updated.(Model)
+			if tick != nil || !strings.Contains(next.renderEventDetailsFor(ev, 100, 100), " Copy Failed") {
+				t.Fatal("keyboard copy failure did not update its button")
+			}
+		})
 	}
 }
 

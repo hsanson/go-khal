@@ -80,10 +80,6 @@ type urlOpenedMsg struct {
 	err error
 }
 
-type keyboardURLCopiedMsg struct {
-	err error
-}
-
 type videoCallCopiedMsg struct {
 	id  uint64
 	url string
@@ -144,16 +140,36 @@ func (m *Model) startURLAction(copy bool) tea.Cmd {
 	choices := m.selectedURLs()
 	switch len(choices) {
 	case 0:
-		m.actionNotice = "No URLs"
+		return nil
 	case 1:
 		if copy {
-			return copyKeyboardURL(choices[0].url)
+			return m.copyURLChoice(choices[0])
 		}
 		return openURL(choices[0].url, "URL")
 	default:
 		m.urlPicker = &urlPicker{choices: choices, copy: copy}
 	}
 	return nil
+}
+
+func (m *Model) copyURLChoice(choice urlChoice) tea.Cmd {
+	switch choice.label {
+	case "URL":
+		m.urlFieldCopyValue = ""
+		m.urlFieldCopyFailed = false
+		m.urlFieldCopyStatusID++
+		return copyURLField(choice.url, m.urlFieldCopyStatusID)
+	case "Location":
+		m.locationCopyValue = ""
+		m.locationCopyFailed = false
+		m.locationCopyStatusID++
+		return copyLocation(choice.url, m.locationCopyStatusID)
+	default:
+		m.videoCallCopyURL = ""
+		m.videoCallCopyFailed = false
+		m.videoCallCopyStatusID++
+		return copyVideoCall(choice.url, m.videoCallCopyStatusID)
+	}
 }
 
 func (m *Model) updateURLPicker(msg tea.KeyMsg) tea.Cmd {
@@ -169,7 +185,7 @@ func (m *Model) updateURLPicker(msg tea.KeyMsg) tea.Cmd {
 		choice := picker.choices[picker.cursor]
 		m.urlPicker = nil
 		if picker.copy {
-			return copyKeyboardURL(choice.url)
+			return m.copyURLChoice(choice)
 		}
 		return openURL(choice.url, "URL")
 	}
@@ -367,12 +383,6 @@ func openURL(rawURL, target string) tea.Cmd {
 			return urlOpenedMsg{err: fmt.Errorf("open %s: %w", target, err)}
 		}
 		return urlOpenedMsg{}
-	}
-}
-
-func copyKeyboardURL(rawURL string) tea.Cmd {
-	return func() tea.Msg {
-		return keyboardURLCopiedMsg{err: clipboard.WriteAll(rawURL)}
 	}
 }
 
