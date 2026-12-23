@@ -18,6 +18,51 @@ type videoCall struct {
 	url      string
 }
 
+type urlChoice struct {
+	label string
+	url   string
+}
+
+type urlPicker struct {
+	choices []urlChoice
+	cursor  int
+	offset  int
+	copy    bool
+}
+
+func (p *urlPicker) move(delta, visible int) {
+	p.cursor = (p.cursor + delta + len(p.choices)) % len(p.choices)
+	if p.cursor < p.offset {
+		p.offset = p.cursor
+	}
+	if p.cursor >= p.offset+visible {
+		p.offset = p.cursor - visible + 1
+	}
+}
+
+func (p *urlPicker) render(width, height int, styles Styles) string {
+	width = max(1, min(90, width-8))
+	visible := max(1, min(8, height-8))
+	title := "Open URL"
+	if p.copy {
+		title = "Copy URL"
+	}
+	lines := []string{styles.PanelTitle.Render(title), ""}
+	start := min(p.offset, max(0, p.cursor-visible+1))
+	for i := start; i < len(p.choices) && i < start+visible; i++ {
+		prefix := "  "
+		if i == p.cursor {
+			prefix = " "
+		}
+		line := truncate(prefix+p.choices[i].label+": "+p.choices[i].url, width)
+		if i == p.cursor {
+			line = styles.SelectedRow.Render(line)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
 const (
 	googleMeetProvider = "Google Meet"
 	copyStatusDuration = 2 * time.Second
@@ -32,6 +77,10 @@ type detailActionHit struct {
 }
 
 type urlOpenedMsg struct {
+	err error
+}
+
+type keyboardURLCopiedMsg struct {
 	err error
 }
 
@@ -65,29 +114,66 @@ type urlFieldCopyStatusExpiredMsg struct {
 	id uint64
 }
 
-func (m Model) selectedVideoCalls() []videoCall {
+func (m Model) selectedURLs() []urlChoice {
 	items := m.agendaItems()
-	if len(items) == 0 || m.eventCursor < 0 || m.eventCursor >= len(items) {
+	if m.eventCursor < 0 || m.eventCursor >= len(items) || items[m.eventCursor].Event == nil {
 		return nil
 	}
 	event := items[m.eventCursor].Event
-	if event == nil {
-		return nil
+	var choices []urlChoice
+	add := func(label, rawURL string) {
+		if rawURL == "" {
+			return
+		}
+		for _, choice := range choices {
+			if choice.url == rawURL {
+				return
+			}
+		}
+		choices = append(choices, urlChoice{label: label, url: rawURL})
 	}
-	return videoCallsForEvent(*event)
+	add("URL", firstWebURL(event.URL))
+	add("Location", firstWebURL(event.Location))
+	for _, call := range videoCallsForEvent(*event) {
+		add(call.provider, call.url)
+	}
+	return choices
 }
 
-func (m Model) hasSelectedVideoCall() bool {
-	return len(m.selectedVideoCalls()) > 0
+func (m *Model) startURLAction(copy bool) tea.Cmd {
+	choices := m.selectedURLs()
+	switch len(choices) {
+	case 0:
+		m.actionNotice = "No URLs"
+	case 1:
+		if copy {
+			return copyKeyboardURL(choices[0].url)
+		}
+		return openURL(choices[0].url, "URL")
+	default:
+		m.urlPicker = &urlPicker{choices: choices, copy: copy}
+	}
+	return nil
 }
 
-func (m *Model) openSelectedVideoCall() tea.Cmd {
-	calls := m.selectedVideoCalls()
-	if len(calls) == 0 {
-		return nil
+func (m *Model) updateURLPicker(msg tea.KeyMsg) tea.Cmd {
+	picker := m.urlPicker
+	switch msg.String() {
+	case "esc", "q", "ctrl+c":
+		m.urlPicker = nil
+	case "j", "down":
+		picker.move(1, max(1, min(8, m.height-12)))
+	case "k", "up":
+		picker.move(-1, max(1, min(8, m.height-12)))
+	case "enter":
+		choice := picker.choices[picker.cursor]
+		m.urlPicker = nil
+		if picker.copy {
+			return copyKeyboardURL(choice.url)
+		}
+		return openURL(choice.url, "URL")
 	}
-	m.actionErr = ""
-	return openURL(calls[0].url, "video call")
+	return nil
 }
 
 func (m Model) addDetailActionMouseHits(hits []detailActionHit, width, height int) {
@@ -281,6 +367,12 @@ func openURL(rawURL, target string) tea.Cmd {
 			return urlOpenedMsg{err: fmt.Errorf("open %s: %w", target, err)}
 		}
 		return urlOpenedMsg{}
+	}
+}
+
+func copyKeyboardURL(rawURL string) tea.Cmd {
+	return func() tea.Msg {
+		return keyboardURLCopiedMsg{err: clipboard.WriteAll(rawURL)}
 	}
 }
 

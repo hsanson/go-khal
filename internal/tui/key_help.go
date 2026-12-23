@@ -161,9 +161,8 @@ func (m Model) workspaceHelpLines() []string {
 		add("details_edit", "Edit selected item (writable items only)")
 		add("details_new", "New item (writable calendar required)")
 		add("details_delete", "Delete selected item (writable items only)")
-		if m.hasSelectedVideoCall() {
-			add("details_video", "Join video call")
-		}
+		add("details_open_url", "Open selected event URL")
+		add("details_copy_url", "Copy selected event URL")
 	case paneAgenda:
 		item := "event"
 		if m.showTasksMode {
@@ -198,10 +197,9 @@ func (m Model) workspaceHelpLines() []string {
 			add("agenda_priority", "Cycle task priority")
 		} else {
 			add("agenda_minimap", "Show/hide minimap")
-			if m.hasSelectedVideoCall() {
-				add("agenda_video", "Join video call")
-			}
 		}
+		add("agenda_open_url", "Open selected event URL")
+		add("agenda_copy_url", "Copy selected event URL")
 	}
 	add("help", "Toggle help")
 	return lines

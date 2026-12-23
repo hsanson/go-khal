@@ -46,6 +46,8 @@ type Model struct {
 	deleteConfirm         *deleteConfirmState
 	showHelpOverlay       bool
 	actionErr             string
+	actionNotice          string
+	urlPicker             *urlPicker
 	videoCallCopyURL      string
 	videoCallCopyFailed   bool
 	videoCallCopyStatusID uint64
@@ -321,6 +323,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.actionErr = ""
 		}
 		return m, nil
+	case keyboardURLCopiedMsg:
+		if msg.err != nil {
+			m.actionErr = fmt.Sprintf("copy URL: %v", msg.err)
+		} else {
+			m.actionNotice = "Copied URL"
+		}
+		return m, nil
 	case videoCallCopiedMsg:
 		if msg.id != m.videoCallCopyStatusID {
 			return m, nil
@@ -386,7 +395,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateMouse(tea.MouseEvent(msg))
 	case tea.KeyMsg:
 		m.actionErr = ""
+		m.actionNotice = ""
 		key := msg.String()
+		if m.urlPicker != nil {
+			return m, m.updateURLPicker(msg)
+		}
 		if m.showHelpOverlay {
 			if m.hasKey("help", key) || m.hasKey("quit", key) || key == "?" {
 				m.showHelpOverlay = false
@@ -453,8 +466,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.detailScroll > 0 {
 					m.detailScroll--
 				}
-			case m.hasKey("details_video", key):
-				return m, m.openSelectedVideoCall()
+			case m.hasKey("details_open_url", key):
+				return m, m.startURLAction(false)
+			case m.hasKey("details_copy_url", key):
+				return m, m.startURLAction(true)
 			}
 			return m, nil
 
@@ -567,8 +582,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.eventListOffset = 0
 			}
 			m.detailScroll = 0
-		case m.hasKey("agenda_video", key):
-			return m, m.openSelectedVideoCall()
+		case m.hasKey("agenda_open_url", key):
+			return m, m.startURLAction(false)
+		case m.hasKey("agenda_copy_url", key):
+			return m, m.startURLAction(true)
 		case m.hasKey("agenda_calendars", key):
 			m.focusedPane = paneCalendars
 			m.ensureCalendarCursorVisible(m.calendarPaneHeight())
@@ -821,6 +838,8 @@ func (m Model) renderMainPanel(width, panelHeight int) string {
 	}
 	if strings.TrimSpace(m.actionErr) != "" {
 		header = lipgloss.JoinVertical(lipgloss.Left, header, m.styles.Error.Render("Error: "+m.actionErr))
+	} else if m.actionNotice != "" {
+		header = lipgloss.JoinVertical(lipgloss.Left, header, m.styles.Subtle.Render(m.actionNotice))
 	}
 	agenda := m.renderPane(lipgloss.JoinVertical(lipgloss.Left, header, "", top), width, topHeight, paneAgenda)
 
@@ -831,7 +850,11 @@ func (m Model) renderMainPanel(width, panelHeight int) string {
 		bottomHeight,
 		paneDetails,
 	)
-	return lipgloss.JoinVertical(lipgloss.Left, agenda, details)
+	panel := lipgloss.JoinVertical(lipgloss.Left, agenda, details)
+	if m.urlPicker != nil {
+		return m.overlayCenteredWithHits(panel, m.urlPicker.render(width, panelHeight, m.styles), width, panelHeight, nil)
+	}
+	return panel
 }
 
 func (m Model) renderEventFormMainPanel(width, panelHeight int) string {
@@ -3453,6 +3476,9 @@ func (m *Model) ensureCalendarCursorVisible(height int) {
 }
 
 func (m Model) shortcutsLegend() string {
+	if m.urlPicker != nil {
+		return "[j/k ↑/↓] Move  [enter] Select  [esc/q] Cancel"
+	}
 	if m.deleteConfirm != nil {
 		if m.deleteConfirm.stage == "scope" {
 			return "[j/k] Move  [enter] Continue  [esc/q] Cancel"
