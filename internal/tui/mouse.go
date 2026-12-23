@@ -111,7 +111,7 @@ func (m Model) updateMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	activeDialog := m.deleteConfirm != nil ||
+	activeDialog := m.urlPicker != nil || m.deleteConfirm != nil ||
 		(m.eventForm != nil && m.eventForm.hasActiveDialog()) ||
 		(m.todoForm != nil && (m.todoForm.activeForm != nil || m.todoForm.datePicker != nil || m.todoForm.timeEditor != nil))
 	if activeDialog && !mouseDialogTarget(hit.kind) {

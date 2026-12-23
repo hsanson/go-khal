@@ -35,6 +35,28 @@ func TestVideoCallsForEvent(t *testing.T) {
 	}
 }
 
+func TestURLPickerKeepsLastChoiceVisible(t *testing.T) {
+	choices := make([]urlChoice, 12)
+	for i := range choices {
+		choices[i] = urlChoice{label: "Call", url: "https://example.test/" + string(rune('a'+i))}
+	}
+	picker := &urlPicker{choices: choices}
+	for range 11 {
+		picker.move(1, 8)
+	}
+	if picker.cursor != 11 || picker.offset != 4 {
+		t.Fatalf("picker at cursor %d, offset %d; want 11, 4", picker.cursor, picker.offset)
+	}
+	view := picker.render(60, 20, DefaultStyles())
+	if !strings.Contains(view, choices[11].url) || strings.Contains(view, choices[0].url) {
+		t.Fatalf("last choice is not visible in bounded picker:\n%s", view)
+	}
+	picker.move(1, 8)
+	if picker.cursor != 0 || picker.offset != 0 {
+		t.Fatalf("wrapped picker at cursor %d, offset %d; want 0, 0", picker.cursor, picker.offset)
+	}
+}
+
 func TestVideoCallProviderRejectsNonCanonicalLinks(t *testing.T) {
 	for _, rawURL := range []string{
 		"http://meet.google.com/abc-defg-hij",

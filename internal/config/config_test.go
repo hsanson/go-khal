@@ -62,7 +62,7 @@ func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
 	}
 	for _, want := range []string{
 		"[keys]", "[keys.calendar]", "next_week = [\"ctrl+j\", \"down\"]",
-		"[keys.agenda]", "next_item = [\"j\", \"down\"]",
+		"[keys.agenda]", "next_item = [\"j\", \"down\"]", "open_url = [\"o\"]", "copy_url = [\"y\"]",
 		"[keys.details]", "[keys.calendars]",
 	} {
 		if !strings.Contains(string(generated), want) {
@@ -76,11 +76,12 @@ func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, errorPart string
 	}{
-		{"partial override", "[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = []\n[keys.agenda]\nnext_item = [\"i\"]\n", ""},
+		{"partial override", "[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = []\n[keys.agenda]\nnext_item = [\"i\"]\nopen_url = [\"u\"]\ncopy_url = [\"Y\"]\n[keys.details]\nopen_url = [\"O\"]\n", ""},
 		{"shared collision", "[keys]\nnext_pane = [\"j\"]\n", "conflicts"},
 		{"pane collision", "[keys.details]\nscroll_down = [\"e\"]\n", "keys.details.scroll_down"},
 		{"unknown shared action", "[keys]\nnot_an_action = [\"z\"]\n", "keys.not_an_action: unknown action"},
 		{"unknown pane action", "[keys.calendar]\nnot_an_action = [\"z\"]\n", "keys.calendar.not_an_action: unknown action"},
+		{"obsolete video shortcut", "[keys.agenda]\nvideo = [\"v\"]\n", "keys.agenda.video: unknown action"},
 		{"old flat action", "[keys]\ncalendar_next_day = [\"u\"]\n", "keys.calendar_next_day: unknown action"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,6 +107,15 @@ func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
 			if got := cfg.KeyBindings("agenda_next_item"); len(got) != 1 || got[0] != "i" {
 				t.Fatalf("agenda override = %v", got)
 			}
+			if got := cfg.KeyBindings("agenda_open_url"); len(got) != 1 || got[0] != "u" {
+				t.Fatalf("agenda open override = %v", got)
+			}
+			if got := cfg.KeyBindings("agenda_copy_url"); len(got) != 1 || got[0] != "Y" {
+				t.Fatalf("agenda copy override = %v", got)
+			}
+			if got := cfg.KeyBindings("details_open_url"); len(got) != 1 || got[0] != "O" {
+				t.Fatalf("details open override = %v", got)
+			}
 			if got := cfg.KeyBindings("details_edit"); len(got) != 1 || got[0] != "e" {
 				t.Fatalf("missing details key did not use defaults: %v", got)
 			}
@@ -116,7 +126,10 @@ func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
 			reloaded, err := Load(appPath, sharedPath)
 			if err != nil || reloaded.SidebarWidth != 35 || len(reloaded.KeyBindings("calendar_next_day")) != 0 ||
 				len(reloaded.KeyBindings("next_pane")) != 1 || reloaded.KeyBindings("next_pane")[0] != "z" ||
-				len(reloaded.KeyBindings("agenda_next_item")) != 1 || reloaded.KeyBindings("agenda_next_item")[0] != "i" {
+				len(reloaded.KeyBindings("agenda_next_item")) != 1 || reloaded.KeyBindings("agenda_next_item")[0] != "i" ||
+				len(reloaded.KeyBindings("agenda_open_url")) != 1 || reloaded.KeyBindings("agenda_open_url")[0] != "u" ||
+				len(reloaded.KeyBindings("agenda_copy_url")) != 1 || reloaded.KeyBindings("agenda_copy_url")[0] != "Y" ||
+				len(reloaded.KeyBindings("details_open_url")) != 1 || reloaded.KeyBindings("details_open_url")[0] != "O" {
 				t.Fatalf("saved overrides lost: cfg=%+v err=%v", reloaded, err)
 			}
 		})

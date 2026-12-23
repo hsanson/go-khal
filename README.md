@@ -19,6 +19,7 @@ without issues but cannot guarantee there won't be issues with other calendars.
 - Keyboard- and mouse-driven terminal calendar.
 - Detects Google Meet, Microsoft Teams, and Zoom links in events descriptions, location, and URL fields and displays "Join call" and "Copy" controls.
 - Event Location and URL fields containing web links provide "Open" and "Copy" controls.
+- In Agenda or Details, `o` opens and `y` copies a selected event URL; when multiple distinct links are available, use `j`/`k` to choose, Enter to act, and Esc/`q` to cancel.
 - Clickable calendar minimap with a weekly overview.
 - Separate agenda and task modes.
 - Event attendees auto-completion from VCARD contacts.

@@ -203,50 +203,198 @@ func TestTodoDetailsShowReadOnlyFields(t *testing.T) {
 	}
 }
 
-func TestVJoinsSelectedVideoCall(t *testing.T) {
+func TestKeyboardURLsDeduplicateActionableLinks(t *testing.T) {
 	now := time.Now()
 	cal := calendar.Calendar{Source: "local", Name: "personal"}
 	ev := calendar.Event{
-		UID: "event", Summary: "Event", Source: cal.Source, Calendar: cal.Name,
-		Start: now, End: now.Add(time.Hour), URL: "https://meet.google.com/abc-defg-hij",
+		UID: "event", Source: cal.Source, Calendar: cal.Name, Start: now, End: now.Add(time.Hour),
+		URL:      "Primary https://meet.google.com/abc-defg-hij. Backup https://example.test/ignored",
+		Location: "Map https://maps.example.test/place, then https://example.test/ignored",
+		Description: "Call https://meet.google.com/abc-defg-hij and https://zoom.us/j/123456789. " +
+			"Plain https://example.test/not-clickable",
 	}
 	m := NewModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{ev}}, nil)
-
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
-	next := updated.(Model)
-	if cmd == nil {
-		t.Fatal("v in Agenda did not return a video-call command")
+	want := []urlChoice{
+		{label: "URL", url: "https://meet.google.com/abc-defg-hij"},
+		{label: "Location", url: "https://maps.example.test/place"},
+		{label: "Zoom", url: "https://zoom.us/j/123456789"},
 	}
-	if next.eventForm != nil {
-		t.Fatal("v opened the obsolete read-only event form")
-	}
-	if !strings.Contains(strings.Join(next.helpLines(), "\n"), "Join video call") {
-		t.Fatal("Agenda help does not show v for an event with a video call")
-	}
-
-	next.focusedPane = paneDetails
-	_, cmd = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
-	if cmd == nil {
-		t.Fatal("v in Details did not return a video-call command")
+	if got := m.selectedURLs(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected URLs = %#v, want %#v", got, want)
 	}
 }
 
-func TestVDoesNothingWithoutVideoCall(t *testing.T) {
+func TestKeyboardURLSingleTargetInBothPanes(t *testing.T) {
 	now := time.Now()
 	cal := calendar.Calendar{Source: "local", Name: "personal"}
-	ev := calendar.Event{
-		UID: "event", Summary: "Event", Source: cal.Source, Calendar: cal.Name,
-		Start: now, End: now.Add(time.Hour),
-	}
+	ev := calendar.Event{UID: "event", Source: cal.Source, Calendar: cal.Name, Start: now, End: now.Add(time.Hour),
+		Location: "Map: https://maps.example.test/place. Backup https://example.test/ignored"}
 	m := NewModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{ev}}, nil)
-
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
-	next := updated.(Model)
-	if cmd != nil || next.eventForm != nil {
-		t.Fatal("v should do nothing when the selected event has no video call")
+	for _, pane := range []workspacePane{paneAgenda, paneDetails} {
+		for _, key := range []rune{'o', 'y'} {
+			m.focusedPane = pane
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+			next := updated.(Model)
+			if cmd == nil || next.urlPicker != nil {
+				t.Fatalf("%c in pane %d did not act directly on single URL", key, pane)
+			}
+			help := strings.Join(next.helpLines(), "\n")
+			if !strings.Contains(help, "Open selected event URL") || !strings.Contains(help, "Copy selected event URL") ||
+				strings.Contains(help, "Join video call") {
+				t.Fatalf("pane %d URL help = %q", pane, help)
+			}
+			updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+			if cmd != nil || updated.(Model).urlPicker != nil {
+				t.Fatalf("legacy v shortcut still acts in pane %d", pane)
+			}
+		}
 	}
-	if strings.Contains(strings.Join(next.helpLines(), "\n"), "Join video call") {
-		t.Fatal("Agenda help shows v for an event without a video call")
+	if got := m.selectedURLs(); len(got) != 1 || got[0].url != "https://maps.example.test/place" {
+		t.Fatalf("single actionable URL = %#v", got)
+	}
+}
+
+func TestKeyboardURLPickerNavigationAndCancel(t *testing.T) {
+	now := time.Now()
+	cal := calendar.Calendar{Source: "local", Name: "personal"}
+	ev := calendar.Event{UID: "event", Source: cal.Source, Calendar: cal.Name, Start: now, End: now.Add(time.Hour),
+		URL: "https://example.test/event", Location: "https://maps.example.test/place"}
+	m := NewModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{ev}}, nil)
+	m.width, m.height = 100, 40
+	for _, pane := range []workspacePane{paneAgenda, paneDetails} {
+		for _, key := range []rune{'o', 'y'} {
+			m.focusedPane = pane
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+			pickerModel := updated.(Model)
+			if cmd != nil || pickerModel.urlPicker == nil || pickerModel.urlPicker.copy != (key == 'y') {
+				t.Fatalf("%c in pane %d did not open the correct chooser", key, pane)
+			}
+			if view := ansi.Strip(pickerModel.View()); !strings.Contains(view, "https://example.test/event") ||
+				!strings.Contains(view, "https://maps.example.test/place") ||
+				!strings.Contains(view, "[enter] Select") {
+				t.Fatalf("URL chooser missing choices or keyboard help:\n%s", view)
+			}
+			for _, step := range []struct {
+				key  string
+				want int
+			}{{"j", 1}, {"k", 0}, {"up", 1}, {"down", 0}, {"j", 1}} {
+				updated, cmd = pickerModel.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(step.key)})
+				pickerModel = updated.(Model)
+				if cmd != nil || pickerModel.urlPicker.cursor != step.want {
+					t.Fatalf("%c picker key %s cursor = %d, want %d", key, step.key, pickerModel.urlPicker.cursor, step.want)
+				}
+			}
+			updated, cmd = pickerModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			selected := updated.(Model)
+			if cmd == nil || selected.urlPicker != nil || selected.focusedPane != pane {
+				t.Fatalf("%c in pane %d did not select and close chooser", key, pane)
+			}
+			if key == 'y' && (selected.locationCopyStatusID != 1 || selected.urlFieldCopyStatusID != 0) {
+				t.Fatalf("y in pane %d did not copy the selected Location URL", pane)
+			}
+			for _, cancel := range []string{"esc", "q"} {
+				updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+				pickerModel = updated.(Model)
+				updated, cmd = pickerModel.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(cancel)})
+				if cmd != nil || updated.(Model).urlPicker != nil {
+					t.Fatalf("%c picker %s did not cancel", key, cancel)
+				}
+			}
+		}
+	}
+}
+
+func TestKeyboardURLNoTargetIsInert(t *testing.T) {
+	m := NewModel(&config.Config{}, calendar.Dataset{}, nil)
+	for _, pane := range []workspacePane{paneAgenda, paneDetails} {
+		for _, key := range []rune{'o', 'y'} {
+			m.focusedPane = pane
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+			next := updated.(Model)
+			if cmd != nil || next.urlPicker != nil || next.actionErr != "" ||
+				strings.Contains(ansi.Strip(next.View()), "No URLs") {
+				t.Fatalf("%c in empty pane %d changed the view or started an action", key, pane)
+			}
+		}
+	}
+	now := time.Now()
+	cal := calendar.Calendar{Source: "local", Name: "personal"}
+	todo := calendar.Todo{UID: "task", Source: cal.Source, Calendar: cal.Name, Due: &now, Description: "https://example.test/task"}
+	m = NewTaskModeModel(&config.Config{}, calendar.Dataset{Calendars: []calendar.Calendar{cal}, Todos: []calendar.Todo{todo}}, nil)
+	if len(m.agendaItems()) == 0 {
+		t.Fatal("task item missing")
+	}
+	if got := m.selectedURLs(); len(got) != 0 {
+		t.Fatalf("task URLs should not be offered: %#v", got)
+	}
+	m = NewModel(&config.Config{}, calendar.Dataset{}, nil)
+	m.showAllMode = true
+	if items := m.agendaItems(); len(items) == 0 || !items[0].IsFree {
+		t.Fatal("free-time item missing")
+	}
+	if got := m.selectedURLs(); len(got) != 0 {
+		t.Fatalf("free-time URLs should not be offered: %#v", got)
+	}
+}
+
+func TestKeyboardURLCopyFeedback(t *testing.T) {
+	now := time.Now()
+	cal := calendar.Calendar{Source: "local", Name: "personal"}
+	for _, tc := range []struct {
+		name   string
+		event  calendar.Event
+		status func(Model, string, error) tea.Msg
+	}{
+		{
+			name:  "URL field with prose",
+			event: calendar.Event{URL: "Primary https://example.test/place"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return urlFieldCopiedMsg{id: m.urlFieldCopyStatusID, value: url, err: err}
+			},
+		},
+		{
+			name:  "Location with prose",
+			event: calendar.Event{Location: "Room https://maps.example.test/place"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return locationCopiedMsg{id: m.locationCopyStatusID, value: url, err: err}
+			},
+		},
+		{
+			name:  "video call",
+			event: calendar.Event{Description: "Join https://zoom.us/j/123456789"},
+			status: func(m Model, url string, err error) tea.Msg {
+				return videoCallCopiedMsg{id: m.videoCallCopyStatusID, url: url, err: err}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := tc.event
+			ev.UID, ev.Source, ev.Calendar = "event", cal.Source, cal.Name
+			ev.Start, ev.End = now, now.Add(time.Hour)
+			m := NewModel(&config.Config{}, calendar.Dataset{
+				Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{ev},
+			}, nil)
+			choice := m.selectedURLs()
+			if len(choice) != 1 {
+				t.Fatalf("URL choices = %#v, want one", choice)
+			}
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			next := updated.(Model)
+			if cmd == nil {
+				t.Fatal("keyboard copy did not start")
+			}
+			updated, tick := next.Update(tc.status(next, choice[0].url, nil))
+			next = updated.(Model)
+			rendered := next.renderEventDetailsFor(ev, 100, 100)
+			if tick == nil || !strings.Contains(rendered, " Copied") || strings.Contains(next.View(), "Copied URL") {
+				t.Fatalf("keyboard copy did not update only its button:\n%s", rendered)
+			}
+			updated, tick = next.Update(tc.status(next, choice[0].url, errors.New("clipboard unavailable")))
+			next = updated.(Model)
+			if tick != nil || !strings.Contains(next.renderEventDetailsFor(ev, 100, 100), " Copy Failed") {
+				t.Fatal("keyboard copy failure did not update its button")
+			}
+		})
 	}
 }
 

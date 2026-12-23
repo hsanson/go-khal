@@ -46,6 +46,7 @@ type Model struct {
 	deleteConfirm         *deleteConfirmState
 	showHelpOverlay       bool
 	actionErr             string
+	urlPicker             *urlPicker
 	videoCallCopyURL      string
 	videoCallCopyFailed   bool
 	videoCallCopyStatusID uint64
@@ -387,6 +388,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		m.actionErr = ""
 		key := msg.String()
+		if m.urlPicker != nil {
+			return m, m.updateURLPicker(msg)
+		}
 		if m.showHelpOverlay {
 			if m.hasKey("help", key) || m.hasKey("quit", key) || key == "?" {
 				m.showHelpOverlay = false
@@ -453,8 +457,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.detailScroll > 0 {
 					m.detailScroll--
 				}
-			case m.hasKey("details_video", key):
-				return m, m.openSelectedVideoCall()
+			case m.hasKey("details_open_url", key):
+				return m, m.startURLAction(false)
+			case m.hasKey("details_copy_url", key):
+				return m, m.startURLAction(true)
 			}
 			return m, nil
 
@@ -567,8 +573,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.eventListOffset = 0
 			}
 			m.detailScroll = 0
-		case m.hasKey("agenda_video", key):
-			return m, m.openSelectedVideoCall()
+		case m.hasKey("agenda_open_url", key):
+			return m, m.startURLAction(false)
+		case m.hasKey("agenda_copy_url", key):
+			return m, m.startURLAction(true)
 		case m.hasKey("agenda_calendars", key):
 			m.focusedPane = paneCalendars
 			m.ensureCalendarCursorVisible(m.calendarPaneHeight())
@@ -831,7 +839,11 @@ func (m Model) renderMainPanel(width, panelHeight int) string {
 		bottomHeight,
 		paneDetails,
 	)
-	return lipgloss.JoinVertical(lipgloss.Left, agenda, details)
+	panel := lipgloss.JoinVertical(lipgloss.Left, agenda, details)
+	if m.urlPicker != nil {
+		return m.overlayCenteredWithHits(panel, m.urlPicker.render(width, panelHeight, m.styles), width, panelHeight, nil)
+	}
+	return panel
 }
 
 func (m Model) renderEventFormMainPanel(width, panelHeight int) string {
@@ -2852,7 +2864,7 @@ const detailActionGap = "  "
 func (m Model) locationDetailLines(location string, width, firstLine int) ([]string, []detailActionHit) {
 	return m.webLinkDetailLines(
 		"", "Location", " Open", location, emptyDefault(location, "-"),
-		m.locationCopyValue == location, m.locationCopyFailed,
+		m.locationCopyValue, m.locationCopyFailed,
 		mouseLocationOpen, mouseLocationCopy, width, firstLine,
 	)
 }
@@ -2860,14 +2872,14 @@ func (m Model) locationDetailLines(location string, width, firstLine int) ([]str
 func (m Model) urlDetailLines(value string, width, firstLine int) ([]string, []detailActionHit) {
 	return m.webLinkDetailLines(
 		"", "URL", " Open", value, value,
-		m.urlFieldCopyValue == value, m.urlFieldCopyFailed,
+		m.urlFieldCopyValue, m.urlFieldCopyFailed,
 		mouseEventURLOpen, mouseEventURLCopy, width, firstLine,
 	)
 }
 
 func (m Model) webLinkDetailLines(
 	glyph, label, openLabel, value, displayValue string,
-	copied, copyFailed bool,
+	copiedValue string, copyFailed bool,
 	openKind, copyKind mouseTarget,
 	width, firstLine int,
 ) ([]string, []detailActionHit) {
@@ -2881,7 +2893,7 @@ func (m Model) webLinkDetailLines(
 	openButton := m.styles.PrimaryButton.Render(openLabel)
 	copyLabel := " Copy"
 	copyStyle := m.styles.SecondaryButton
-	if copied {
+	if copiedValue != "" && (copiedValue == value || copiedValue == targetURL) {
 		if copyFailed {
 			copyLabel = " Copy Failed"
 			copyStyle = m.styles.DangerButton
@@ -3453,6 +3465,9 @@ func (m *Model) ensureCalendarCursorVisible(height int) {
 }
 
 func (m Model) shortcutsLegend() string {
+	if m.urlPicker != nil {
+		return "[j/k ↑/↓] Move  [enter] Select  [esc/q] Cancel"
+	}
 	if m.deleteConfirm != nil {
 		if m.deleteConfirm.stage == "scope" {
 			return "[j/k] Move  [enter] Continue  [esc/q] Cancel"
