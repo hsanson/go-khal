@@ -2,6 +2,8 @@ package tui
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -732,10 +734,12 @@ func TestAgendaDateNavigationClampsAndResetsList(t *testing.T) {
 		key  tea.KeyMsg
 		want string
 	}{
-		{tea.KeyMsg{Type: tea.KeyCtrlH}, "2023-02-28"},
-		{tea.KeyMsg{Type: tea.KeyCtrlL}, "2024-02-28"},
-		{tea.KeyMsg{Type: tea.KeyCtrlK}, "2024-01-28"},
-		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2024-02-28"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}}, "2023-02-28"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}}, "2024-02-28"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'['}}, "2024-01-28"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{']'}}, "2024-02-28"},
+		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2024-03-06"},
+		{tea.KeyMsg{Type: tea.KeyCtrlK}, "2024-02-28"},
 	} {
 		updated, _ := m.Update(step.key)
 		m = updated.(Model)
@@ -767,12 +771,14 @@ func TestTaskDateNavigationPreservesListPosition(t *testing.T) {
 		key  tea.KeyMsg
 		want string
 	}{
-		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}}, "2025-02-01"},
+		{tea.KeyMsg{Type: tea.KeyRight}, "2025-02-01"},
 		{tea.KeyMsg{Type: tea.KeyRight}, "2025-02-02"},
-		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2025-03-02"},
+		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2025-02-09"},
 		{tea.KeyMsg{Type: tea.KeyCtrlK}, "2025-02-02"},
-		{tea.KeyMsg{Type: tea.KeyCtrlL}, "2026-02-02"},
-		{tea.KeyMsg{Type: tea.KeyCtrlH}, "2025-02-02"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{']'}}, "2025-03-02"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'['}}, "2025-02-02"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}}, "2026-02-02"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}}, "2025-02-02"},
 	} {
 		updated, _ := m.Update(step.key)
 		m = updated.(Model)
@@ -832,7 +838,7 @@ func TestQAndEscQuitFromEveryWorkspacePane(t *testing.T) {
 				}
 				if next := updated.(Model); next.focusedPane != pane.value ||
 					!strings.Contains(next.shortcutsLegend(), "[esc/q] Exit") ||
-					!strings.Contains(strings.Join(next.helpLines(), "\n"), "esc, q      Exit") {
+					!strings.Contains(strings.Join(next.helpLines(), "\n"), "esc, q, ctrl+c  Exit") {
 					t.Fatal("workspace quit key changed pane focus or left stale help text")
 				}
 			})
@@ -879,7 +885,7 @@ func TestEnterFocusesSelectedTaskDetails(t *testing.T) {
 	}
 }
 
-func TestCalendarsShortcutHReturnsToAgenda(t *testing.T) {
+func TestCalendarsShortcutHReturnsToDetails(t *testing.T) {
 	cal := calendar.Calendar{Source: "src", Name: "cal"}
 	m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{Calendars: []calendar.Calendar{cal}}, nil)
 
@@ -888,8 +894,8 @@ func TestCalendarsShortcutHReturnsToAgenda(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("h in Calendars should not quit")
 	}
-	if closed.(Model).focusedPane != paneAgenda {
-		t.Fatal("h should return focus to Agenda")
+	if closed.(Model).focusedPane != paneDetails {
+		t.Fatal("h should return focus to Details")
 	}
 }
 
@@ -1269,6 +1275,147 @@ func TestWorkspacePaneNavigation(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHLCyclesAllPanes(t *testing.T) {
+	m := NewModel(config.Default(), calendar.Dataset{}, nil)
+	for _, want := range []workspacePane{paneDetails, paneCalendars, paneCalendar, paneAgenda} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+		m = next.(Model)
+		if m.focusedPane != want {
+			t.Fatalf("l focus = %v, want %v", m.focusedPane, want)
+		}
+	}
+	for _, want := range []workspacePane{paneCalendar, paneCalendars, paneDetails, paneAgenda} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+		m = next.(Model)
+		if m.focusedPane != want {
+			t.Fatalf("h focus = %v, want %v", m.focusedPane, want)
+		}
+	}
+	for _, want := range []workspacePane{paneCalendar, paneCalendars, paneDetails, paneAgenda} {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = next.(Model)
+		if m.focusedPane != want {
+			t.Fatalf("shift-tab focus = %v, want %v", m.focusedPane, want)
+		}
+	}
+}
+
+func TestConfiguredWorkspaceKeysAndPaneHelp(t *testing.T) {
+	root := t.TempDir()
+	appPath := filepath.Join(root, "config.toml")
+	if err := os.WriteFile(appPath, []byte("[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = [\"u\"]\nnew = []\n[keys.agenda]\nnext_item = [\"i\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(appPath, filepath.Join(root, "calendars.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(cfg, calendar.Dataset{}, nil)
+	m.focusedPane = paneCalendar
+	m.selected = time.Date(2024, time.February, 29, 0, 0, 0, 0, time.Local)
+	m.agendaStart = m.selected
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if m.focusedPane != paneCalendar {
+		t.Fatal("replaced tab binding still changes focus")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = next.(Model)
+	if m.selected.Day() != 29 {
+		t.Fatal("replaced calendar day binding still changes date")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}})
+	m = next.(Model)
+	if got := m.selected.Format("2006-01-02"); got != "2024-03-01" {
+		t.Fatalf("custom calendar day key selected %s", got)
+	}
+	if help := strings.Join(m.helpLines(), "\n"); !strings.Contains(help, "u           Next day") ||
+		!strings.Contains(help, "z           Next pane") || strings.Contains(help, "i           Next event") ||
+		strings.Contains(help, "New event/task") {
+		t.Fatalf("calendar help not pane-aware: %s", help)
+	}
+	if !strings.Contains(m.shortcutsLegend(), "[u/k] Day") {
+		t.Fatalf("calendar footer lacks custom day key: %s", m.shortcutsLegend())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(Model)
+	if m.focusedPane != paneAgenda || !strings.Contains(strings.Join(m.helpLines(), "\n"), "i           Next event") {
+		t.Fatalf("custom pane focus or agenda help incorrect: pane=%v help=%v", m.focusedPane, m.helpLines())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m = next.(Model)
+	if !m.showHelpOverlay {
+		t.Fatal("workspace help binding did not open help")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m = next.(Model)
+	if m.showHelpOverlay {
+		t.Fatal("workspace help binding did not close help")
+	}
+}
+
+func TestCalendarKeepsEmptyDatesAndDoesNotEdit(t *testing.T) {
+	day := time.Date(2024, time.January, 30, 0, 0, 0, 0, time.Local)
+	cal := calendar.Calendar{Source: "src", Name: "cal"}
+	event := calendar.Event{UID: "future", Source: "src", Calendar: "cal", Start: day.AddDate(0, 0, 3), End: day.AddDate(0, 0, 3).Add(time.Hour)}
+	m := NewModel(config.Default(), calendar.Dataset{Calendars: []calendar.Calendar{cal}, Events: []calendar.Event{event}}, nil)
+	m.selected, m.agendaStart, m.focusedPane = day, day, paneCalendar
+	for _, step := range []struct {
+		key  tea.KeyMsg
+		want string
+	}{
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}, "2024-01-31"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{']'}}, "2024-02-29"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}}, "2025-02-28"},
+		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2025-03-07"},
+		{tea.KeyMsg{Type: tea.KeyCtrlK}, "2025-02-28"},
+	} {
+		next, _ := m.Update(step.key)
+		m = next.(Model)
+		if got := m.selected.Format("2006-01-02"); got != step.want {
+			t.Fatalf("%s selected %s, want %s", step.key.String(), got, step.want)
+		}
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = next.(Model)
+	if m.eventForm != nil || m.focusedPane != paneCalendar {
+		t.Fatal("e in calendar pane must not edit the agenda event")
+	}
+}
+
+func TestCalendarsSpaceAndDetailsScrollStayPaneLocal(t *testing.T) {
+	calendars := []calendar.Calendar{{Source: "src", Name: "one"}, {Source: "src", Name: "two"}}
+	m := NewModel(config.Default(), calendar.Dataset{Calendars: calendars}, nil)
+	m.focusedPane = paneCalendars
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = next.(Model)
+	if m.calendarCursor != 1 {
+		t.Fatalf("j chose calendar %d", m.calendarCursor)
+	}
+	key := m.calendarOrder[m.calendarCursor]
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m = next.(Model)
+	if m.calendarVisibility[key] || m.focusedPane != paneCalendars {
+		t.Fatal("space did not hide selected calendar")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	m = next.(Model)
+	if m.focusedPane != paneDetails {
+		t.Fatal("h did not enter Details")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = next.(Model)
+	if m.detailScroll != 1 || m.calendarCursor != 1 {
+		t.Fatalf("details j scrolled %d or moved calendar %d", m.detailScroll, m.calendarCursor)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	m = next.(Model)
+	if m.detailScroll != 0 {
+		t.Fatalf("details k scrolled %d, want 0", m.detailScroll)
+	}
+}
+
 func TestCalendarNavigationAndAgendaFocus(t *testing.T) {
 	selected := time.Date(2026, time.October, 8, 0, 0, 0, 0, time.Local)
 	m := NewModel(&config.Config{SidebarWidth: 30}, calendar.Dataset{}, nil)
@@ -1280,10 +1427,14 @@ func TestCalendarNavigationAndAgendaFocus(t *testing.T) {
 		key  tea.KeyMsg
 		want string
 	}{
-		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}}, "2026-10-07"},
-		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}, "2026-10-14"},
-		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}}, "2026-10-07"},
-		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}}, "2026-10-08"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}, "2026-10-09"},
+		{tea.KeyMsg{Type: tea.KeyCtrlJ}, "2026-10-16"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}}, "2026-10-15"},
+		{tea.KeyMsg{Type: tea.KeyCtrlK}, "2026-10-08"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{']'}}, "2026-11-08"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'['}}, "2026-10-08"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'}'}}, "2027-10-08"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'{'}}, "2026-10-08"},
 	} {
 		updated, _ := m.Update(step.key)
 		m = updated.(Model)
@@ -1302,6 +1453,31 @@ func TestCalendarNavigationAndAgendaFocus(t *testing.T) {
 		t.Fatalf("h focus = %v, want Calendar", got)
 	}
 
+}
+
+func TestAgendaJKSelectsItemsWithoutChangingDay(t *testing.T) {
+	day := dayStart(time.Now())
+	cal := calendar.Calendar{Source: "src", Name: "cal"}
+	m := NewModel(config.Default(), calendar.Dataset{
+		Calendars: []calendar.Calendar{cal},
+		Events: []calendar.Event{
+			{UID: "one", Source: "src", Calendar: "cal", Start: day.Add(9 * time.Hour), End: day.Add(10 * time.Hour)},
+			{UID: "two", Source: "src", Calendar: "cal", Start: day.Add(11 * time.Hour), End: day.Add(12 * time.Hour)},
+		},
+	}, nil)
+	m.selected, m.agendaStart = day, day
+	m.eventCursor = 0
+	first := m.selectedAgendaItemKey()
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m = next.(Model)
+	if m.selectedAgendaItemKey() == first || !m.selected.Equal(day) {
+		t.Fatalf("j changed date or failed to select next item: date=%v cursor=%d", m.selected, m.eventCursor)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	m = next.(Model)
+	if m.selectedAgendaItemKey() != first {
+		t.Fatal("k did not return to previous agenda item")
+	}
 }
 
 func TestCalendarEnterSelectsFirstTaskOnOrAfterDate(t *testing.T) {

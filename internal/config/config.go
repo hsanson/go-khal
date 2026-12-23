@@ -49,6 +49,7 @@ type Config struct {
 	MinimapEndTime            string
 	RecurrenceLookbackMonths  int
 	RecurrenceLookaheadMonths int
+	Keys                      map[string][]string
 
 	originalSources []Source
 	originalApp     appFile
@@ -74,6 +75,7 @@ type appFile struct {
 		RecurrenceLookaheadMonths int      `toml:"recurrence_lookahead_months"`
 		HiddenCalendarPaths       []string `toml:"hidden_calendar_paths"`
 	} `toml:"ui"`
+	Keys keysFile `toml:"keys"`
 }
 
 type sharedFile struct {
@@ -108,6 +110,7 @@ func defaultConfig() *Config {
 		DateTimeFormat: "2006-01-02 15:04", LongDateTimeFormat: "2006-01-02 15:04",
 		SidebarWidth: 30, MinimapStartTime: "08:00", MinimapEndTime: "18:00",
 		RecurrenceLookbackMonths: 12, RecurrenceLookaheadMonths: 24,
+		Keys: defaultKeyBindings(),
 	}
 }
 
@@ -125,12 +128,17 @@ func load(appPath, calendarsPath string, createApp bool) (*Config, error) {
 		}
 	}
 	var app appFile
-	if _, err := toml.DecodeFile(appPath, &app); err != nil {
+	if metadata, err := toml.DecodeFile(appPath, &app); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("read app config %s: %w", appPath, err)
 		}
 	} else {
 		cfg.appExists = true
+		for _, key := range metadata.Undecoded() {
+			if len(key) > 0 && key[0] == "keys" {
+				return nil, fmt.Errorf("%s: unknown action", strings.Join(key, "."))
+			}
+		}
 	}
 	cfg.applyApp(app)
 	var shared sharedFile
@@ -186,6 +194,22 @@ func LoadOrDefault(appPath, calendarsPath string) (*Config, error) {
 }
 
 func (cfg *Config) applyApp(app appFile) {
+	for _, entry := range []struct {
+		action   string
+		bindings []string
+	}{
+		{"quit", app.Keys.Quit}, {"help", app.Keys.Help},
+		{"previous_pane", app.Keys.PreviousPane}, {"next_pane", app.Keys.NextPane},
+	} {
+		if entry.bindings != nil {
+			cfg.Keys[entry.action] = append([]string{}, entry.bindings...)
+		}
+	}
+	for _, table := range app.Keys.tables() {
+		for action, bindings := range table.bindings {
+			cfg.Keys[table.pane+"_"+action] = append([]string{}, bindings...)
+		}
+	}
 	if app.Locale.WeekStartsOn != "" {
 		cfg.WeekStartsOn = app.Locale.WeekStartsOn
 	}
@@ -225,6 +249,9 @@ func (cfg *Config) applyApp(app appFile) {
 }
 
 func normalize(cfg *Config) error {
+	if err := cfg.validateKeys(); err != nil {
+		return err
+	}
 	start, err := minimapHour(cfg.MinimapStartTime)
 	if err != nil {
 		return fmt.Errorf("minimap_start_time: %w", err)
@@ -280,6 +307,24 @@ func cloneSources(sources []Source) []Source {
 
 func (cfg *Config) appValue() appFile {
 	var app appFile
+	app.Keys = keysFile{
+		Quit:         append([]string{}, cfg.KeyBindings("quit")...),
+		Help:         append([]string{}, cfg.KeyBindings("help")...),
+		PreviousPane: append([]string{}, cfg.KeyBindings("previous_pane")...),
+		NextPane:     append([]string{}, cfg.KeyBindings("next_pane")...),
+		Calendar:     make(map[string][]string),
+		Agenda:       make(map[string][]string),
+		Details:      make(map[string][]string),
+		Calendars:    make(map[string][]string),
+	}
+	for _, table := range app.Keys.tables() {
+		prefix := table.pane + "_"
+		for action := range defaultKeys {
+			if strings.HasPrefix(action, prefix) {
+				table.bindings[strings.TrimPrefix(action, prefix)] = append([]string{}, cfg.KeyBindings(action)...)
+			}
+		}
+	}
 	app.Locale.WeekStartsOn = cfg.WeekStartsOn
 	app.Locale.TimeFormat = cfg.TimeFormat
 	app.Locale.DateFormat = cfg.DateFormat

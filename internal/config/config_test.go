@@ -50,6 +50,79 @@ func TestDefaultLoadCreatesOnlyAppConfig(t *testing.T) {
 	}
 }
 
+func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
+	root := t.TempDir()
+	appPath, sharedPath := filepath.Join(root, "config.toml"), filepath.Join(root, "calendars.toml")
+	if err := EnsureApp(appPath); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"[keys]", "[keys.calendar]", "next_week = [\"ctrl+j\", \"down\"]",
+		"[keys.agenda]", "next_item = [\"j\", \"down\"]",
+		"[keys.details]", "[keys.calendars]",
+	} {
+		if !strings.Contains(string(generated), want) {
+			t.Fatalf("generated config missing %q", want)
+		}
+	}
+	if strings.Contains(string(generated), "calendar_next_week =") || strings.Contains(string(generated), "agenda_next_item =") {
+		t.Fatalf("generated config still has flat pane action names:\n%s", generated)
+	}
+
+	for _, tc := range []struct {
+		name, text, errorPart string
+	}{
+		{"partial override", "[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = []\n[keys.agenda]\nnext_item = [\"i\"]\n", ""},
+		{"shared collision", "[keys]\nnext_pane = [\"j\"]\n", "conflicts"},
+		{"pane collision", "[keys.details]\nscroll_down = [\"e\"]\n", "keys.details.scroll_down"},
+		{"unknown shared action", "[keys]\nnot_an_action = [\"z\"]\n", "keys.not_an_action: unknown action"},
+		{"unknown pane action", "[keys.calendar]\nnot_an_action = [\"z\"]\n", "keys.calendar.not_an_action: unknown action"},
+		{"old flat action", "[keys]\ncalendar_next_day = [\"u\"]\n", "keys.calendar_next_day: unknown action"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(appPath, []byte(tc.text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(appPath, sharedPath)
+			if tc.errorPart != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.errorPart) {
+					t.Fatalf("load error = %v, want %q", err, tc.errorPart)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.KeyBindings("next_pane"); len(got) != 1 || got[0] != "z" {
+				t.Fatalf("next pane override = %v", got)
+			}
+			if got := cfg.KeyBindings("calendar_next_day"); len(got) != 0 {
+				t.Fatalf("disabled calendar day binding = %v", got)
+			}
+			if got := cfg.KeyBindings("agenda_next_item"); len(got) != 1 || got[0] != "i" {
+				t.Fatalf("agenda override = %v", got)
+			}
+			if got := cfg.KeyBindings("details_edit"); len(got) != 1 || got[0] != "e" {
+				t.Fatalf("missing details key did not use defaults: %v", got)
+			}
+			cfg.SidebarWidth = 35
+			if err := Save(appPath, sharedPath, cfg); err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := Load(appPath, sharedPath)
+			if err != nil || reloaded.SidebarWidth != 35 || len(reloaded.KeyBindings("calendar_next_day")) != 0 ||
+				len(reloaded.KeyBindings("next_pane")) != 1 || reloaded.KeyBindings("next_pane")[0] != "z" ||
+				len(reloaded.KeyBindings("agenda_next_item")) != 1 || reloaded.KeyBindings("agenda_next_item")[0] != "i" {
+				t.Fatalf("saved overrides lost: cfg=%+v err=%v", reloaded, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsDuplicatePaths(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "mixed")

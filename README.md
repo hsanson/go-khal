@@ -120,7 +120,34 @@ minimap_end_time = "18:00"
 recurrence_lookback_months = 12
 recurrence_lookahead_months = 24
 hidden_calendar_paths = []
+
+[keys]
+previous_pane = ["h", "shift+tab"]
+next_pane = ["l", "tab"]
+
+[keys.calendar]
+next_day = ["j", "right"]
+next_week = ["ctrl+j", "down"]
+
+[keys.agenda]
+next_item = ["j", "down"]
+next_week = ["ctrl+j"]
+
+[keys.details]
+back = ["enter", " "]
+
+[keys.calendars]
+toggle = [" ", "enter"]
 ```
+
+The generated `config.toml` lists shared workspace shortcuts in `[keys]` and
+pane-specific shortcuts in `[keys.calendar]`, `[keys.agenda]`, `[keys.details]`,
+and `[keys.calendars]`. The example above shows a subset; omitted actions keep
+their defaults. A configured action replaces all its default keys. Use Bubble
+Tea key names (`" "` means Space); conflicting bindings in one pane are
+rejected. Editor and dialog shortcuts are unchanged. The help overlay (`?`)
+shows bindings for the focused pane, while the footer shows its most-used
+actions.
 
 The locale formats use Go time layouts. The shared collections file is
 `${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/calendars.toml`; override it with

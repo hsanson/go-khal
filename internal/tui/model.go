@@ -388,7 +388,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.actionErr = ""
 		key := msg.String()
 		if m.showHelpOverlay {
-			if key == "?" || key == "q" || key == "esc" {
+			if m.hasKey("help", key) || m.hasKey("quit", key) || key == "?" {
 				m.showHelpOverlay = false
 			}
 			return m, nil
@@ -405,7 +405,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateTodoEditor(msg)
 		}
 
-		if key == "?" {
+		if (m.eventForm != nil || m.todoForm != nil) && key == "?" || (m.eventForm == nil && m.todoForm == nil && m.hasKey("help", key)) {
 			m.showHelpOverlay = true
 			return m, nil
 		}
@@ -416,90 +416,79 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateTodoEditor(msg)
 		}
 
-		if key == "tab" || key == "shift+tab" {
-			delta := 1
-			if key == "shift+tab" {
-				delta = -1
-			}
-			m.moveWorkspaceFocus(delta)
+		if m.hasKey("previous_pane", key) {
+			m.moveWorkspaceFocus(-1)
 			return m, nil
 		}
-		if key == "ctrl+c" || key == "q" || key == "esc" {
+		if m.hasKey("next_pane", key) {
+			m.moveWorkspaceFocus(1)
+			return m, nil
+		}
+		if m.hasKey("quit", key) {
 			return m, tea.Quit
 		}
 
 		switch m.focusedPane {
 		case paneDetails:
-			switch key {
-			case "enter", " ":
+			switch {
+			case m.hasKey("details_back", key):
 				m.focusedPane = paneAgenda
 				m.detailScroll = 0
-			case "e":
+			case m.hasKey("details_edit", key):
 				if m.openEditFormForSelected() {
 					if m.eventForm != nil {
 						return m, m.initCurrentEventForm()
 					}
 					return m, m.todoForm.form.Init()
 				}
-			case "n":
+			case m.hasKey("details_new", key):
 				return m, m.openNewItem()
-			case "ctrl+d":
+			case m.hasKey("details_delete", key):
 				if m.openDeleteConfirmForSelected() {
 					return m, m.deleteConfirm.form.Init()
 				}
-			case "j", "down":
+			case m.hasKey("details_scroll_down", key):
 				m.detailScroll++
-			case "k", "up":
+			case m.hasKey("details_scroll_up", key):
 				if m.detailScroll > 0 {
 					m.detailScroll--
 				}
-			case "v":
+			case m.hasKey("details_video", key):
 				return m, m.openSelectedVideoCall()
 			}
 			return m, nil
 
 		case paneCalendars:
-			switch key {
-			case "j", "down":
+			switch {
+			case m.hasKey("calendars_next", key):
 				m.moveCalendarCursor(1)
-			case "k", "up":
+			case m.hasKey("calendars_previous", key):
 				m.moveCalendarCursor(-1)
-			case " ", "enter":
+			case m.hasKey("calendars_toggle", key):
 				if len(m.calendarOrder) > 0 {
 					calendarKey := m.calendarOrder[m.calendarCursor]
 					m.temporaryFreeStart = time.Time{}
 					m.calendarVisibility[calendarKey] = !m.calendarVisibility[calendarKey]
 					m.ensureEventSelectionValid()
 				}
-			case "h", "c":
+			case m.hasKey("calendars_agenda", key):
 				m.focusedPane = paneAgenda
 			}
 			m.ensureCalendarCursorVisible(m.calendarPaneHeight())
 			return m, nil
 
 		case paneCalendar:
-			switch key {
-			case "h", "left":
+			switch {
+			case m.hasKey("calendar_previous_day", key):
 				m.navigateToDate(m.selected.AddDate(0, 0, -1))
-			case "l", "right":
+			case m.hasKey("calendar_next_day", key):
 				m.navigateToDate(m.selected.AddDate(0, 0, 1))
-			case "j", "down":
-				m.navigateToDate(m.selected.AddDate(0, 0, 7))
-			case "k", "up":
-				m.navigateToDate(m.selected.AddDate(0, 0, -7))
-			case "ctrl+k":
-				m.navigateToDate(addMonthsClamped(m.selected, -1))
-			case "ctrl+j":
-				m.navigateToDate(addMonthsClamped(m.selected, 1))
-			case "ctrl+h":
-				m.navigateToDate(addMonthsClamped(m.selected, -12))
-			case "ctrl+l":
-				m.navigateToDate(addMonthsClamped(m.selected, 12))
-			case "enter":
+			case m.navigateByKey("calendar", key):
+			case m.hasKey("calendar_agenda", key):
 				m.focusAgendaAtSelectedDate()
-			case "n":
+			case m.hasKey("calendar_new", key):
 				return m, m.openNewItem()
-			case "c":
+			case m.hasKey("calendar_calendars", key):
 				m.focusedPane = paneCalendars
 				m.ensureCalendarCursorVisible(m.calendarPaneHeight())
 			}
@@ -507,30 +496,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		switch key {
-		case "j", "down":
+		switch {
+		case m.hasKey("agenda_next_item", key):
 			m.moveEventCursor(1)
-		case "k", "up":
+		case m.hasKey("agenda_previous_item", key):
 			m.moveEventCursor(-1)
-		case "ctrl+f":
+		case m.hasKey("agenda_page_down", key):
 			m.moveEventCursor(m.eventPageStep())
-		case "ctrl+b":
+		case m.hasKey("agenda_page_up", key):
 			m.moveEventCursor(-m.eventPageStep())
-		case "ctrl+k":
-			m.navigateToDate(addMonthsClamped(m.selected, -1))
-		case "ctrl+j":
-			m.navigateToDate(addMonthsClamped(m.selected, 1))
-		case "ctrl+h":
-			m.navigateToDate(addMonthsClamped(m.selected, -12))
-		case "ctrl+l":
-			m.navigateToDate(addMonthsClamped(m.selected, 12))
-		case "h", "left":
+		case m.navigateByKey("agenda", key):
+		case m.hasKey("agenda_previous_arrow", key):
 			m.focusedPane = paneCalendar
-		case "l", "right":
+		case m.hasKey("agenda_next_day", key):
 			m.navigateToDate(m.selected.AddDate(0, 0, 1))
-		case "n":
+		case m.hasKey("agenda_new", key):
 			return m, m.openNewItem()
-		case "e":
+		case m.hasKey("agenda_edit", key):
 			if m.openEditFormForSelected() {
 				if m.eventForm != nil {
 					return m, m.initCurrentEventForm()
@@ -539,40 +521,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, m.todoForm.form.Init()
 				}
 			}
-		case "enter":
+		case m.hasKey("agenda_details", key):
 			if len(m.agendaItems()) > 0 {
 				m.focusedPane = paneDetails
 				m.detailScroll = 0
 			}
-		case "ctrl+d":
+		case m.hasKey("agenda_delete", key):
 			if m.openDeleteConfirmForSelected() {
 				return m, m.deleteConfirm.form.Init()
 			}
-		case "f":
+		case m.hasKey("agenda_toggle_all", key):
 			m.temporaryFreeStart = time.Time{}
 			m.showAllMode = !m.showAllMode
 			m.eventCursor = 0
 			m.eventListOffset = 0
 			m.ensureEventSelectionValid()
-		case "g":
+		case m.hasKey("agenda_minimap", key):
 			if !m.showTasksMode {
 				m.showMinimap = !m.showMinimap
 			}
-		case " ", "x", "d":
+		case m.hasKey("agenda_toggle_done", key):
 			if m.showTasksMode {
 				m.actionErr = m.toggleSelectedTodoDone()
 			}
-		case "p":
+		case m.hasKey("agenda_priority", key):
 			if m.showTasksMode {
 				m.actionErr = m.cycleSelectedTodoPriority()
 			}
-		case "m":
+		case m.hasKey("agenda_mode", key):
 			if m.showTasksMode {
 				m.exitTaskMode()
 			} else {
 				m.enterTaskMode()
 			}
-		case "t":
+		case m.hasKey("agenda_today", key):
 			m.temporaryFreeStart = time.Time{}
 			now := time.Now().In(m.selected.Location())
 			m.selected = now
@@ -585,9 +567,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.eventListOffset = 0
 			}
 			m.detailScroll = 0
-		case "v":
+		case m.hasKey("agenda_video", key):
 			return m, m.openSelectedVideoCall()
-		case "c":
+		case m.hasKey("agenda_calendars", key):
 			m.focusedPane = paneCalendars
 			m.ensureCalendarCursorVisible(m.calendarPaneHeight())
 		}
@@ -603,6 +585,35 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.updateActiveTodoEditorForm(msg)
 	}
 	return m, nil
+}
+
+func (m Model) hasKey(action, key string) bool {
+	for _, binding := range m.cfg.KeyBindings(action) {
+		if key == binding {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) navigateByKey(pane, key string) bool {
+	switch {
+	case m.hasKey(pane+"_previous_week", key):
+		m.navigateToDate(m.selected.AddDate(0, 0, -7))
+	case m.hasKey(pane+"_next_week", key):
+		m.navigateToDate(m.selected.AddDate(0, 0, 7))
+	case m.hasKey(pane+"_previous_month", key):
+		m.navigateToDate(addMonthsClamped(m.selected, -1))
+	case m.hasKey(pane+"_next_month", key):
+		m.navigateToDate(addMonthsClamped(m.selected, 1))
+	case m.hasKey(pane+"_previous_year", key):
+		m.navigateToDate(addMonthsClamped(m.selected, -12))
+	case m.hasKey(pane+"_next_year", key):
+		m.navigateToDate(addMonthsClamped(m.selected, 12))
+	default:
+		return false
+	}
+	return true
 }
 
 func (m *Model) moveWorkspaceFocus(delta int) {
@@ -3499,46 +3510,7 @@ func (m Model) shortcutsLegend() string {
 	if m.eventForm != nil || m.todoForm != nil {
 		return "[esc/q] Cancel  [ctrl+s] Save  [j/k] Next / Prev  [h/l/←/→] Change  [enter] Edit  [?] Help"
 	}
-	kind := "events"
-	if m.showTasksMode {
-		kind = "tasks"
-	}
-	newAction := ""
-	if m.firstWritableCalendarKey(kind) != "" {
-		newAction = "  [n] New"
-	}
-	switch m.focusedPane {
-	case paneCalendar:
-		return "[esc/q] Exit  [h/l] Day  [j/k] Week  [enter] Agenda" + newAction + "  [tab/s-tab] Pane  [?] Help"
-	case paneCalendars:
-		return "[esc/q] Exit  [j/k] Calendar  [enter/spc] Hide/Show  [tab/s-tab] Pane  [?] Help"
-	case paneDetails:
-		join := ""
-		if m.hasSelectedVideoCall() {
-			join = "  [v] Join"
-		}
-		edit := ""
-		if m.selectedItemEditable() {
-			edit = "  [e] Edit"
-		}
-		return "[esc/q] Exit  [j/k] Scroll" + join + edit + newAction + "  [tab/s-tab] Pane  [?] Help"
-	}
-	if m.showTasksMode {
-		done := ""
-		if m.selectedItemEditable() {
-			done = "  [spc] Done/Undone"
-		}
-		return "[esc/q] Exit  [j/k] Task  [h] Calendar  [enter] Details" + newAction + done + "  [tab/s-tab] Pane  [?] Help"
-	}
-	join := ""
-	if m.hasSelectedVideoCall() {
-		join = "  [v] Join"
-	}
-	edit := ""
-	if m.selectedItemEditable() {
-		edit = "  [e] Edit"
-	}
-	return "[esc/q] Exit  [j/k] Event  [h] Calendar  [enter] Details" + edit + join + newAction + "  [tab/s-tab] Pane  [?] Help"
+	return m.workspaceLegend()
 }
 
 func (m Model) helpLines() []string {
@@ -3556,108 +3528,7 @@ func (m Model) helpLines() []string {
 			"?           Toggle help",
 		}
 	}
-	switch m.focusedPane {
-	case paneCalendar:
-		item := "event"
-		if m.showTasksMode {
-			item = "task"
-		}
-		return []string{
-			"esc, q      Exit",
-			"ctrl+c      Exit",
-			"h/l, ←/→    Previous / next day",
-			"j/k, ↑/↓    Previous / next week",
-			"ctrl+k/j    Previous / next month",
-			"ctrl+h/l    Previous / next year",
-			"enter       Focus Agenda/Tasks at date",
-			"n           New " + item + " (writable calendar required)",
-			"c           Focus Calendars",
-			"tab         Next pane",
-			"shift+tab   Previous pane",
-			"?           Toggle help",
-		}
-	case paneCalendars:
-		return []string{
-			"esc, q      Exit",
-			"ctrl+c      Exit",
-			"j/k, ↑/↓    Next / previous calendar",
-			"enter, spc  Hide/show calendar",
-			"c, h        Back to list",
-			"tab         Next pane",
-			"shift+tab   Previous pane",
-			"?           Toggle help",
-		}
-	case paneDetails:
-		lines := []string{
-			"esc, q      Exit",
-			"ctrl+c      Exit",
-			"j/k, ↑/↓    Scroll down/up",
-			"enter, spc  Back to list",
-		}
-		if m.hasSelectedVideoCall() {
-			lines = append(lines, "v           Join video call")
-		}
-		return append(lines,
-			"e           Edit selected item (writable items only)",
-			"n           New item (writable calendar required)",
-			"ctrl+d      Delete selected item (writable items only)",
-			"tab         Next pane",
-			"shift+tab   Previous pane",
-			"?           Toggle help",
-		)
-	}
-	if m.showTasksMode {
-		return []string{
-			"esc, q      Exit",
-			"ctrl+c      Exit",
-			"j/k, ↑/↓    Next / previous task",
-			"ctrl+f/b    Page down / page up",
-			"h, ←        Focus Calendar",
-			"l, →        Next day",
-			"ctrl+k/j    Previous / next month",
-			"ctrl+h/l    Previous / next year",
-			"t           Jump to today",
-			"enter       Focus Details",
-			"e           Edit selected task (writable items only)",
-			"n           New task (writable calendar required)",
-			"spc, x, d   Toggle done status (writable items only)",
-			"p           Cycle task priority (writable items only)",
-			"f           Show/hide completed",
-			"m           Open events",
-			"ctrl+d      Delete selected task (writable items only)",
-			"c           Focus Calendars",
-			"tab         Next pane",
-			"shift+tab   Previous pane",
-			"?           Toggle help",
-		}
-	}
-	lines := []string{
-		"esc, q      Exit",
-		"ctrl+c      Exit",
-		"j/k, ↑/↓    Next / previous event",
-		"ctrl+f/b    Page down / page up",
-		"h, ←        Focus Calendar",
-		"l, →        Next day",
-		"ctrl+k/j    Previous / next month",
-		"ctrl+h/l    Previous / next year",
-		"t           Today",
-		"enter       Focus Details",
-		"e           Edit selected event (writable items only)",
-	}
-	if m.hasSelectedVideoCall() {
-		lines = append(lines, "v           Join video call")
-	}
-	return append(lines,
-		"n           New event (writable calendar required)",
-		"m           Open tasks",
-		"ctrl+d      Delete selected event (writable items only)",
-		"c           Focus Calendars",
-		"f           Show/hide free and declined",
-		"g           Show/hide minimap",
-		"tab         Next pane",
-		"shift+tab   Previous pane",
-		"?           Toggle help",
-	)
+	return m.workspaceHelpLines()
 }
 
 func (m Model) renderHelpOverlay(width, height int) string {
@@ -3700,7 +3571,7 @@ func (m *Model) ensureEventSelectionValid() {
 		m.eventCursor = len(items) - 1
 	}
 	m.ensureEventCursorVisible()
-	if !m.showTasksMode {
+	if !m.showTasksMode && m.focusedPane != paneCalendar {
 		m.selected = dayStart(items[m.eventCursor].Day)
 		m.scrollForSelection()
 	}
