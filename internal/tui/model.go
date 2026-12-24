@@ -490,6 +490,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case m.hasKey("calendar_next_day", key):
 				m.navigateToDate(m.selected.AddDate(0, 0, 1))
 			case m.navigateByKey("calendar", key):
+			case m.hasKey("calendar_today", key):
+				m.jumpToToday()
 			case m.hasKey("calendar_agenda", key):
 				m.focusAgendaAtSelectedDate()
 			case m.hasKey("calendar_new", key):
@@ -561,18 +563,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.enterTaskMode()
 			}
 		case m.hasKey("agenda_today", key):
-			m.temporaryFreeStart = time.Time{}
-			now := time.Now().In(m.selected.Location())
-			m.selected = now
-			m.agendaStart = dayStart(now)
-			m.weekViewportStart = calendar.StartOfWeek(now, m.weekStart())
-			if m.showTasksMode {
-				m.jumpTaskCursorToToday(now)
-			} else {
-				m.eventCursor = 0
-				m.eventListOffset = 0
-			}
-			m.detailScroll = 0
+			m.jumpToToday()
 		case m.hasKey("agenda_open_url", key):
 			return m, m.startURLAction(false)
 		case m.hasKey("agenda_copy_url", key):
@@ -3719,6 +3710,21 @@ func (m *Model) exitTaskMode() {
 	m.eventListOffset = 0
 	m.detailScroll = 0
 	m.ensureEventSelectionValid()
+}
+
+func (m *Model) jumpToToday() {
+	m.temporaryFreeStart = time.Time{}
+	now := time.Now().In(m.selected.Location())
+	m.selected = now
+	m.agendaStart = dayStart(now)
+	m.weekViewportStart = calendar.StartOfWeek(now, m.weekStart())
+	if m.showTasksMode {
+		m.jumpTaskCursorToToday(now)
+	} else {
+		m.eventCursor = 0
+		m.eventListOffset = 0
+	}
+	m.detailScroll = 0
 }
 
 func (m *Model) jumpTaskCursorToToday(now time.Time) {

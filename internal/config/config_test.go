@@ -61,7 +61,7 @@ func TestWorkspaceKeysDefaultsOverridesAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"[keys]", "[keys.calendar]", "next_week = [\"ctrl+j\", \"down\"]",
+		"[keys]", "[keys.calendar]", "next_week = [\"ctrl+j\", \"down\"]", "today = [\"t\"]",
 		"[keys.agenda]", "next_item = [\"j\", \"down\"]", "open_url = [\"o\"]", "copy_url = [\"y\"]",
 		"[keys.details]", "[keys.calendars]",
 	} {

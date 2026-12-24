@@ -147,6 +147,7 @@ func (m Model) workspaceHelpLines() []string {
 		add("calendar_previous_year", "Previous year")
 		add("calendar_next_year", "Next year")
 		add("calendar_agenda", "Focus Agenda at date")
+		add("calendar_today", "Jump to today")
 		add("calendar_new", "New event/task (writable calendar required)")
 		add("calendar_calendars", "Focus Calendars")
 	case paneCalendars:

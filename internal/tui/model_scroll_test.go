@@ -1451,7 +1451,7 @@ func TestWorkspaceHLCyclesAllPanes(t *testing.T) {
 func TestConfiguredWorkspaceKeysAndPaneHelp(t *testing.T) {
 	root := t.TempDir()
 	appPath := filepath.Join(root, "config.toml")
-	if err := os.WriteFile(appPath, []byte("[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = [\"u\"]\nnew = []\n[keys.agenda]\nnext_item = [\"i\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(appPath, []byte("[keys]\nnext_pane = [\"z\"]\n[keys.calendar]\nnext_day = [\"u\"]\ntoday = [\"v\"]\nnew = []\n[keys.agenda]\nnext_item = [\"i\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(appPath, filepath.Join(root, "calendars.toml"))
@@ -1485,6 +1485,17 @@ func TestConfiguredWorkspaceKeysAndPaneHelp(t *testing.T) {
 	}
 	if !strings.Contains(m.shortcutsLegend(), "[u/k] Day") {
 		t.Fatalf("calendar footer lacks custom day key: %s", m.shortcutsLegend())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	m = next.(Model)
+	if got := m.selected.Format("2006-01-02"); got != "2024-03-01" {
+		t.Fatalf("replaced today key changed date to %s", got)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	m = next.(Model)
+	if got := dayStart(m.selected); !got.Equal(dayStart(time.Now())) ||
+		!strings.Contains(strings.Join(m.helpLines(), "\n"), "v           Jump to today") {
+		t.Fatalf("custom today key selected %v or missing from help: %v", got, m.helpLines())
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
 	m = next.(Model)
@@ -1529,6 +1540,52 @@ func TestCalendarKeepsEmptyDatesAndDoesNotEdit(t *testing.T) {
 	m = next.(Model)
 	if m.eventForm != nil || m.focusedPane != paneCalendar {
 		t.Fatal("e in calendar pane must not edit the agenda event")
+	}
+}
+
+func TestCalendarTodayMatchesAgendaAndTasks(t *testing.T) {
+	today := dayStart(time.Now())
+	yesterday := today.AddDate(0, 0, -1)
+	tomorrow := today.AddDate(0, 0, 1)
+	cal := calendar.Calendar{Source: "src", Name: "cal"}
+	data := calendar.Dataset{
+		Calendars: []calendar.Calendar{cal},
+		Todos: []calendar.Todo{
+			{UID: "yesterday", Source: cal.Source, Calendar: cal.Name, Due: &yesterday},
+			{UID: "today", Source: cal.Source, Calendar: cal.Name, Due: &today},
+			{UID: "tomorrow", Source: cal.Source, Calendar: cal.Name, Due: &tomorrow},
+		},
+	}
+	for _, taskMode := range []bool{false, true} {
+		for _, focus := range []workspacePane{paneCalendar, paneAgenda} {
+			m := NewModel(config.Default(), data, nil)
+			if taskMode {
+				m.enterTaskMode()
+			}
+			past := today.AddDate(0, 0, -30)
+			m.selected, m.agendaStart = past, past
+			m.weekViewportStart = calendar.StartOfWeek(past, m.weekStart())
+			m.focusedPane = focus
+			m.temporaryFreeStart = past
+
+			updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+			got := updated.(Model)
+			if got.focusedPane != focus || !dayStart(got.selected).Equal(today) ||
+				!got.agendaStart.Equal(today) ||
+				!got.weekViewportStart.Equal(calendar.StartOfWeek(today, got.weekStart())) ||
+				!got.temporaryFreeStart.IsZero() {
+				t.Fatalf("taskMode=%v focus=%v: today navigation selected=%v agenda=%v viewport=%v focus=%v",
+					taskMode, focus, got.selected, got.agendaStart, got.weekViewportStart, got.focusedPane)
+			}
+			if taskMode {
+				item := got.agendaItems()[got.eventCursor]
+				if item.Todo == nil || item.Todo.UID != "today" {
+					t.Fatalf("taskMode=%v focus=%v: selected task = %#v, want today", taskMode, focus, item.Todo)
+				}
+			} else if got.eventCursor != 0 || got.eventListOffset != 0 {
+				t.Fatalf("focus=%v: event cursor/offset = %d/%d, want 0/0", focus, got.eventCursor, got.eventListOffset)
+			}
+		}
 	}
 }
 

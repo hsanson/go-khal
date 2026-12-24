@@ -21,6 +21,7 @@ var defaultKeys = map[string][]string{
 	"calendar_previous_year":  {"{"},
 	"calendar_next_year":      {"}"},
 	"calendar_agenda":         {"enter"},
+	"calendar_today":          {"t"},
 	"calendar_new":            {"n"},
 	"calendar_calendars":      {"c"},
 	"agenda_previous_item":    {"k", "up"},
