@@ -107,22 +107,31 @@ func embeddedLocation(comp *ical.Component, id string, horizon time.Time) (embed
 		add := func(wall time.Time) {
 			transitions = append(transitions, zoneTransition{wall.Add(-time.Duration(from) * time.Second), from, to})
 		}
-		add(start)
 		if prop := rule.Props.Get(ical.PropRecurrenceRule); prop != nil {
 			option, err := rrule.StrToROption(prop.Value)
 			if err != nil {
 				return embeddedTimezone{}, err
 			}
 			option.Dtstart = start
+			if option.Until.IsZero() && !horizon.Before(start) {
+				option.Until = horizon // rrule-go otherwise stops unbounded rules after about 290 years.
+			}
 			r, err := rrule.NewRRule(*option)
 			if err != nil {
 				return embeddedTimezone{}, err
 			}
-			for _, wall := range r.Between(start, horizon, true) {
+			occurrences := r.Between(start, horizon, true)
+			// Exchange uses 1601 DTSTART placeholders that do not match their RRULE.
+			if start.Year() != 1601 || len(occurrences) > 0 && occurrences[0].Equal(start) {
+				add(start)
+			}
+			for _, wall := range occurrences {
 				if !wall.Equal(start) {
 					add(wall)
 				}
 			}
+		} else {
+			add(start)
 		}
 		for _, prop := range rule.Props.Values(ical.PropRecurrenceDates) {
 			for _, value := range strings.Split(prop.Value, ",") {
